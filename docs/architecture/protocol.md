@@ -182,7 +182,7 @@ Client                                  Host
 | `Hello` | `version: u16`、`public_key`、`caps: u64`、`caps_required: u64`、`codec_caps: CodecCap[]`、`caps_ext`、`actor_host`、`extensions` |
 | `Challenge` | `nonce`、`host_fp`（主机指纹）、`version: u16`、`caps: u64`、`caps_ext` |
 | `Auth` | `signature` |
-| `Welcome` | `version: u16`、`caps: u64`、`session_id`、`token`、`host_fp`、`resume_ticket` |
+| `Welcome` | `version: u16`、`caps: u64`、`session_id`、`token`、`host_fp`、`resume_ticket`、`extensions` |
 
 ### 3.3 版本与能力校验
 
@@ -192,16 +192,37 @@ Client                                  Host
 - `Auth` 验签失败 → `Bye{12}`；
 - `token` 失效/过期 → `Bye{13}`（TokenInvalid）。
 
-### 3.4 扩展 TLV
+### 3.4 扩展块
 
-`extensions` 是 TLV 序列：`tag: u16 | len: u16 | value[len]`，重复 tag、超长、截断、尾随字节都是协议错误。
+扩展有两种承载形式，语义相同（一组 `tag → value`），编码不同：
+
+| 字段 | 类型 | 编码 |
+|---|---|---|
+| `Hello.extensions`、`Welcome.extensions`、`VideoConfig.extensions`、`FileAccept.extensions` | `Extension[]` | JSON 数组，元素为 `{"tag": u16, "value": byte[]}`；`value` 序列化为 0–255 的整数数组 |
+| `Hello.caps_ext`、`FileOffer.extensions` | `byte[]` | 下面的带计数 TLV 字节容器 |
+
+JSON 形式不设容器级计数上限，但整条消息仍受 `MAX_CONTROL_LEN`（1 MiB）约束；握手阶段的 `Hello`/`Challenge`/`Auth`/`Welcome` 另受 `MAX_HANDSHAKE_CONTROL_LEN`（128 KiB）约束。TLV 字节容器（大端）：
+
+```text
+u16 count
+repeat count:
+  u16 tag
+  u16 len
+  u8  value[len]
+```
+
+`count ≤ 64`、编码后总长 `≤ 4096 B`；已知 tag 不得重复。`count` 与实际条目数不符、`len` 超出剩余字节、尾随残余字节、超限都是协议错误。
+
+握手同时使用两种形式且内容必须一致：`Hello.caps_ext` = `Hello.extensions` 的 TLV 编码；`Challenge.caps_ext` 原样复制 `Hello.caps_ext`。`caps_ext` 参与签名转录（`AW-REQ-013`），字节必须逐位一致。
+
+`Welcome.extensions` 分两种情形：客户端给了非空 `extensions` 时原样回写同一组条目；`Hello.extensions` 为空时主机用**协商后**的 `version` 与 `caps`（`Hello.caps & 主机 caps`）自行生成 tag 1/2，此时 `EXT_CAPS` 是交集值，不保证等于 `Hello.caps_ext` 中的值。客户端不得假定 `Welcome.extensions` 等于 `Hello.extensions`。
 
 | tag | 名称 | 值 |
 |---|---|---|
 | 1 | `EXT_WIRE_VERSION` | 线版本（冗余校验） |
 | 2 | `EXT_CAPS` | 扩展能力位图 |
 
-未知 tag 必须保留并跳过（前向兼容）。
+未知 tag 跳过并计数（其值不保留）；不得因未知 tag 拒绝消息或断开会话。
 
 ### 3.5 子通道握手
 
@@ -290,22 +311,29 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 ### 5.3 协商流程
 
 1. 客户端在 `Hello.codec_caps` 中列出全部可解码组合；
-2. 主机选一个双方都支持、且采集/编码路径可用的组合，用 `VideoConfig` 下发（含 `req_id`）；
-3. 客户端确认后回 `VideoReady`（同 `req_id`，携带实际 `width`/`height`）；
-4. 主机随后发送以 `KEY` 标志开头的视频帧；中途更换编码器时重发 `VideoConfig`，旧帧在客户端按 `codec_id` 丢弃。
+2. 客户端发 `VideoConfig`（**C→H**，含 `req_id` 与 `codec_pref`/`display`/`max_fps`/`max_kbps` 等约束）；
+3. 主机在双方 `codec_caps` 的交集内选出满足全部约束的组合，回 `VideoReady`（**H→C**，回显同一 `req_id`，携带实际 `codec`/`profile`/`level`/`chroma`/`bit_depth`/`width`/`height`/`max_fps`/`max_kbps`/`hw`）；
+4. 主机发 `CodecConfig`（编解码器私有初始化数据），随后发送以 `KEY` 标志开头的视频帧；中途更换编码器时重发 `VideoReady` + `CodecConfig`，旧帧在客户端按 `codec` 丢弃。
 
-运行中质量变化用 `VideoAdjusted`（方向 H→C）通知码率/帧率档位；解码失败用 `DecodeError`（C→H）上报，主机据此降档或换编码器（`55` CodecFallback）。
+选择顺序：`codec_pref` 为空时用默认序 `AV1 > H265 > VP9 > H264 > VP8 > RAW`；非空时按 `codec_pref` 逐项尝试，跳过双方任一未声明、或约束不满足的编码；五种性能编码全部失败且双方 `codec_caps` 都列出 RAW 时回落到 RAW（`codec = 5`，BGRA 脏矩形）。`codec_pref` 中的未知 codec id 被忽略。
+
+运行中帧率档位用 `VideoAdjusted`（方向 H→C，`max_fps`/`actual_fps`/`reason`）通知，码率档位不进 `VideoAdjusted`（其无码率字段），码率由 `HostStats` 上报；解码失败用 `DecodeError`（C→H）上报，主机据此降档或换编码器（`55` CodecFallback）。
 
 ### 5.4 相关消息
 
-| 消息 | 方向 | 关键字段 |
+| 消息 | 方向 | 字段（JSON 名，缺省值以代码为准） |
 |---|---|---|
-| `VideoConfig` | C→H | `req_id`、`codec`、`width`、`height`、`fps`、`bitrate_kbps` |
-| `VideoReady` | H→C | `req_id`（回显）、`width`、`height` |
-| `VideoAdjusted` | H→C | 调整后的档位 |
-| `VideoStop` | C→H | 停止推流 |
-| `CodecConfig` | H→C | 编解码器私有初始化数据（SPS/PPS、VPS、extradata） |
-| `DecodeError` | C→H | 失败原因 |
+| `VideoConfig` | C→H | `req_id: u32`（**必填**）、`display: u8`（**必填**）、`codec_pref: u8[]`（有序 codec id，空 = 主机默认序）、`max_fps: u16`（**必填**；`VideoConfig::default()` 为 60）、`max_kbps: u32`（**必填**；`default()` 为 8 000）、`active: bool`（默认 false）、`priority: u8`（`0` 延迟优先 / `1` 清晰优先，默认 `0`）、`scale: u16`（输出缩放百分比，默认 100）、`quality: u8`（默认 70）、`quality_mode: u8`（`0` lossless / `1` text / `2` balanced / `3` motion，默认 `2`）、`chroma_pref: u8`（§5.2 位图，默认 `0`）、`bit_depth_pref: u8`（§5.2 位图，默认 `0`）、`extensions: Extension[]` |
+| `VideoReady` | H→C | `req_id: u32`（回显）、`display: u8`、`codec: u8`、`profile: u8`、`level: u16`、`chroma: u8`、`bit_depth: u8`、`width: u16`、`height: u16`、`max_fps: u16`、`max_kbps: u32`、`hw: bool` |
+| `CodecConfig` | H→C | `display: u8`、`codec: u8`、`profile: u8`、`level: u16`、`chroma: u8`、`bit_depth: u8`、`extradata: byte[]`（H.264 SPS/PPS、H.265 VPS/SPS/PPS、AV1 sequence header；VP8/VP9/RAW 为空） |
+| `VideoAdjusted` | H→C | `display: u8`、`max_fps: u16`、`actual_fps: u16`、`reason`（`CAPABILITY`/`CONGESTION`/`ENCODER_INIT`/`DECODER_ERROR`/`CODEC_FALLBACK`/`QUALITY_MODE`）、`retry_after_ms: u32` |
+| `VideoStop` | C→H | `display: u8` |
+| `RequestKeyframe` | C→H | `display: u8`、`reason: u8`（默认 `0`） |
+| `DecodeError` | C→H | `display: u8`、`codec: u8`、`frame_id: u32`、`reason: String` |
+
+`chroma_pref` / `bit_depth_pref` 是 §5.2 的位图。协商时先与双方 `CodecCap` 的同名字段取交集，再在交集中按 `I420 → I444 → I422 → BGRA` 与 `8 → 10 → 12 bit` 的顺序取第一个命中项；因此位图未覆盖的形式一律视为「不接受」，交集为空即该编码在本次协商中不可用。
+
+**这两个字段缺省为 `0`，而 `0` 不接受任何形式**——省略它们的 `VideoConfig` 会让五种性能编码全部不可选，只能回落 RAW（双方都声明 RAW 时）或返回 `NoCommonCodec`。客户端必须显式给出非零位图；主机必须把这两个值**原样**作为约束传入，不得用 `VideoConstraints::default()`（其位图为 `I420|I444` / `8|10`）兜底，否则两端对「是否省略」的理解会不一致。
 
 ---
 
@@ -320,7 +348,7 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 | 2 | 1 | `codec_id` | 编码器标识 |
 | 3 | 1 | `hdr_len` | `36 + 8 * rect_count`，上限 255 |
 | 4 | 4 | `frame_id` | 单调递增，恢复与 ack 的基准 |
-| 8 | 4 | `request_id` | 回应 `VideoConfig`/`RequestKeyframe` 的 `req_id`，无则 0 |
+| 8 | 4 | `request_id` | 回应 `VideoConfig.req_id`；`RequestKeyframe` 无 `req_id`，此时由主机填 `0` 或内部序号，客户端不据此匹配 |
 | 12 | 2 | `frag_idx` | 分片序号，从 0 起 |
 | 14 | 2 | `frag_count` | 本帧分片总数 |
 | 16 | 8 | `pts_us` | 采集时间戳（µs） |
@@ -354,38 +382,52 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 数据报头（20 B，大端）：
 
-| 偏移 | 宽度 | 字段 |
-|---|---|---|
-| 0 | 4 | `frame_id` |
-| 4 | 2 | `frag_index` |
-| 6 | 2 | `frag_count` |
-| 8 | 2 | `flags`（`KEY=bit0`、`PARITY=bit1`） |
-| 10 | 1 | `codec` |
-| 11 | 1 | `reserved` |
-| 12 | 8 | `pts_us` |
+| 偏移 | 宽度 | 字段 | 说明 |
+|---|---|---|---|
+| 0 | 4 | `frame_id` | 帧号 |
+| 4 | 2 | `frag_index` | 数据分片为片序号；`PARITY` 分片为组序号 |
+| 6 | 2 | `frag_count` | 本帧数据分片总数（校验片也填这个值） |
+| 8 | 2 | `flags` | `KEY=bit0`、`PARITY=bit1` |
+| 10 | 1 | `codec` | `0` H264 / `1` H265 / `2` VP8 / `3` VP9 / `4` AV1 / `5` RAW |
+| 11 | 1 | `reserved` | 数据分片恒为 `0`；`PARITY` 分片表示组大小 `G`（`2…64`） |
+| 12 | 8 | `pts_us` | 采集时间戳 |
 
 规则：
 
-- `frag_count == 0` 视为 1 片；`frag_index ≥ frag_count` 或 `frag_count > 1024` → 整报丢弃；
-- 同一帧内 `frag_count`、`flags`、`codec`、`pts_us` 不一致 → 丢弃该帧（`FrameMismatch`）；
+- `frag_count == 0`、`frag_count > 1024`、`frag_index ≥ frag_count` → **整报丢弃**（0 不归一化为 1）；
+- 同一帧内 `frag_count`、KEY 位（`flags` bit0）、`codec`、`pts_us` 不一致 → 丢弃该帧（`FrameMismatch`）；
 - 重复的相同分片幂等忽略；同一 `frag_index` 内容不同 → 丢弃整帧（`DuplicateConflict`）；
+- `PARITY` 分片的 `frag_index` 是**组序号**（不是片序号），`frag_count` 仍是该帧的数据分片总数；
 - 丢片通过 `SliceNack` 上报，主机按需重发或整帧重发 IDR。
 
 ### 6.5 XOR FEC
 
-每 16 片（`FEC_GROUP = 16`）生成 1 个校验片：`flags` 置 `PARITY`，载荷为该组已到片逐字节 XOR（组内片长不一致时按最长片对齐、缺位视为 0）。尾组不足 16 片时不生成校验片。
+每 `G` 个数据分片（默认 `G = 16`，即 `VIDEO_DATAGRAM_FEC_GROUP`）生成 1 个校验片。**`G` 写在校验片头的 `reserved` 字节里，接收方必须从该字节读取，不得假定为 16**；校验片的 `reserved ∉ 2…64` 或 `frag_index ≥ frag_count / G` → 整报丢弃。
 
-恢复条件：某组内**恰好缺 1 片**时可用校验片逐字节还原。缺 2 片及以上无法恢复，只能等重传或等 IDR。校验片自身丢失不影响正确性。
+校验片：`flags` 置 `PARITY`，`frag_index = 组序号`（必须 `< frag_count / G`），载荷为该组全部数据分片逐字节 XOR（组内片长不一致时按最长片对齐、缺位视为 0，因此校验片载荷恒为 1080 B）。
+
+恢复条件：某组内**恰好缺 1 片**、且该片不是帧尾槽位时，可用校验片逐字节还原（见下节受保护范围）。缺 2 片及以上无法恢复，只能等重传或等 IDR。校验片自身丢失不影响正确性。
+
+**受保护范围（规范性）**：校验片载荷恒为 1080 B，因此它只能表达满长分片。
+
+- 尾组不足 `G` 片时（`frag_count % G != 0`）不生成校验片，尾组丢片只能靠重传或 IDR；
+- 发送方**不得**为“覆盖帧尾分片的满组”生成校验片：`frag_count % G == 0` 且尾片短于 1080 B 时，最后一个组不生成 parity。理由是向后兼容：仍按旧规则还原的对端会把尾槽补成 1080 B、拼出长度错误的帧。代价是该组失去**全部**单丢片容错（不只是尾片），只能等 `SliceNack`/IDR；
+- 接收方**不得**用校验片还原**最后一个**数据分片槽位——它可能是短尾片，而校验片载荷恒为满长；即使对端仍然发出了该组的校验片，帧也保持未完成，走 `SliceNack` 或等 IDR。
+
+因此 FEC 的可恢复范围是：受保护组内、且**不是帧尾那一片**的单个丢片。
+
+同一帧的校验片必须携带相同的 `reserved`（`G`），否则整帧丢弃（`FecMismatch`）。
 
 ### 6.6 重组与解码
 
 - 重组器支持 8 帧并发（`BTreeMap<frame_id, PendingFrame>`），按 `frame_id` 递增交付；
+- 可靠流与 DATAGRAM 两条重组器使用**同一上限**：未完成帧最多 8 个，超限时按**到达顺序淘汰最早的未完成帧**；被淘汰的 `frame_id` 若再来分片，从零重开。这是 `INV-05` 的要求（不得用对端给定的帧数占无界内存）；
 - 一帧收齐后按 `frame_id` 顺序交给解码器；跳号时等待 `SliceNack` 补齐或等下一个 `KEY`；
 - 解码器不接受非 `KEY` 起始的流。
 
 ### 6.7 关键帧请求
 
-`RequestKeyframe`（C→H，含 `req_id`）要求主机尽快发 IDR；主机在新帧的 `request_id` 回显该 `req_id`。以下情形客户端必须主动请求：解码器报错、丢片无法恢复、恢复会话后、切换编码器后。
+`RequestKeyframe`（C→H，字段为 `display` + `reason`）要求主机尽快发 IDR。`MediaHeader.request_id` 不由客户端指定：主机填 `0` 或内部序号，客户端不据此匹配。以下情形客户端必须主动请求：解码器报错、丢片无法恢复、恢复会话后、切换编码器后。
 
 ### 6.8 未压缩回退
 
@@ -498,14 +540,6 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 - 摘要计算与校验的执行在参考实现；wire 只约束字段长度与顺序，以及「`FILE_END` 之前不得宣告完成」；
 - 校验失败 → `34` ShaMismatch。
 
-### 8.6 压缩
-
-`FILE_CHUNK_ZSTD` 载荷为 zstd 压缩块（默认 level 3），`uncompressed_len` 必须落在 1…4 MiB。压缩后不小于原块 90%（`ZSTD_MIN_RATIO_PERCENT = 90`）时应发送未压缩的 `FILE_CHUNK`，避免负收益。是否压缩由发送方决定，接收方必须两条路径都支持。
-
-### 8.7 错误
-
-`30` FileTooLarge、`31` DiskFull、`32` FileLocked、`33` PathInvalid、`34` ShaMismatch、`35` ResumeMetaMismatch。错误携带 `task_id`，接收方据此终止该任务并释放窗口。
-
 ### 8.6 上传与下载
 
 **上传（push，控制端发文件给主机）**
@@ -517,6 +551,14 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 `FileGet`(C→H) → `FileMeta`(H→C) → `FILE_CHUNK`(H→C) / `FILE_ACK`(C→H) → `FILE_END`(H→C) → `FileDone`(C→H)。
 
 两条流共用 ch3 的 `FILE_CHUNK`/`FILE_ACK`/`FILE_END`；方向由 `FileOffer` 或 `FileGet` 决定，控制面不得只按消息名判断方向。
+
+### 8.7 压缩
+
+`FILE_CHUNK_ZSTD` 载荷为 zstd 压缩块（默认 level 3），`uncompressed_len` 必须落在 1…4 MiB。压缩后不小于原块 90%（`ZSTD_MIN_RATIO_PERCENT = 90`）时应发送未压缩的 `FILE_CHUNK`，避免负收益。是否压缩由发送方决定，接收方必须两条路径都支持。
+
+### 8.8 错误
+
+`30` FileTooLarge、`31` DiskFull、`32` FileLocked、`33` PathInvalid、`34` ShaMismatch、`35` ResumeMetaMismatch。错误携带 `task_id`，接收方据此终止该任务并释放窗口。
 
 ---
 
@@ -650,19 +692,19 @@ VideoStop Welcome
 | `Resume` | `ticket_id` 必须对应未过期票据；`nonce` 必须与票据一致 |
 | `Bye` | 携带错误码，服务端主动关闭时最先发出 |
 
-### 12.4 目录浏览
-
-`FileList`（C→H，`path` + `limit`）→ `FileListing`（H→C，条目数组 + 是否还有更多）。条目含名字、类型、大小、修改时间。`FileGet` 用于请求一个文件的内容下载：host 先回 `FileMeta`，随后按 `offset` 发送 `FILE_CHUNK`；条目元数据浏览应使用 `FileList`。`FileList` 分页由客户端按 `limit` 自行循环，协议不提供游标。
-
----
-
-### 12.3 PreviewSubscription
+### 12.4 PreviewSubscription
 
 `PreviewSubscription`（C→H）是逐 peer 的预览预算请求：`{req_id,viewer_id,max_fps,max_kbps,width,height,codec,quality}`。`max_fps` 1…240、`max_kbps` 1…1 000 000、宽高 1…8192、`quality` 0…3；主机用 `Ok` 接受或用 `Error` 拒绝/降级。状态机按 `viewer_id` 保留最新请求，最多 64 个，供主机应用裁决。
 
-### 12.3.1 PrivacyState
+### 12.4.1 PrivacyState
 
 `PrivacyState` 是主机权威、单调 revision 的隐私屏状态：`{revision u64, state u8, overlay_active bool, reason String, local_unlock_revision u64}`。`state` 为 0 off / 1 on / 2 unavailable；`revision` 必须严格递增，客户端丢弃旧 revision；`local_unlock_revision` 记录客户端本地已关闭的最近 host revision，只影响本地 overlay，不回传主机。`reason` ≤ 256 B。
+
+### 12.5 目录浏览
+
+`FileList`（C→H，`dir` + `limit`）→ `FileListing`（H→C，条目数组 + 是否还有更多）。条目含名字、类型、大小、修改时间。`FileGet` 用于请求一个文件的内容下载：host 先回 `FileMeta`，随后按 `offset` 发送 `FILE_CHUNK`；条目元数据浏览应使用 `FileList`。`FileList` 分页由客户端按 `limit` 自行循环，协议不提供游标。
+
+---
 
 ## 13. 错误码
 
@@ -733,7 +775,7 @@ VideoStop Welcome
 |---|---|
 | INV-1 | 一次 `send` 一条消息、一次 `recv` 一条消息；半条消息报 `UnexpectedEof`，禁止二次分帧 |
 | INV-2 | 多流模式下控制面只从 ch0 读取；控制读端不得收到任何非 ch0 字节 |
-| INV-3 | 未知 control `type` 必须保留并交给上层（有界队列），未知 TLV tag 必须保留并跳过；两者都不得导致断开 |
+| INV-3 | 未知 control `type` 必须保留并交给上层（有界队列），未知 TLV tag 跳过并计数（值不保留）；两者都不得导致断开 |
 | INV-4 | 帧头 `len` 与实际载荷长度一致；超 `MAX_FRAME_LEN`/`MAX_CONTROL_LEN` 直接拒绝 |
 | INV-5 | credit 只能由接收方声明；发送方不得超出在途额度 |
 | INV-6 | 文件/剪贴板位图为 LSB-first，块 *i* ↔ `byte[i/8] & (1 << (i%8))` |
@@ -770,7 +812,7 @@ VideoStop Welcome
 
 ## 附录 C 握手扩展 TLV
 
-`tag: u16 | len: u16 | value[len]`，全部大端。已知 tag 见 3.4；重复 tag、`len` 超出剩余字节、尾随残余字节均为协议错误。未知 tag 跳过并保留。
+布局同 §3.4 的 TLV 字节容器（`u16 count` + 重复的 `tag: u16 | len: u16 | value[len]`），全部大端。上限 `count ≤ 64`、总长 `≤ 4096 B`。已知 tag 见 3.4；**已知** tag 重复、`len` 超出剩余字节、尾随残余字节均为协议错误。未知 tag 跳过并计数，其值不保留（重复的未知 tag 也按跳过计数处理，不报错）。
 
 ## 附录 D 编解码器私有数据
 

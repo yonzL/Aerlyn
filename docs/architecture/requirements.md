@@ -108,13 +108,13 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 | AW-REQ-035 | 可靠视频单帧 ≤16 MiB，按 256 KiB 切片，最多 64 片；`fragment_video` 覆盖 frag_idx/count 并设置 LAST_FRAG。 | `src/fragment.rs` | `fragment`/`VideoReassembler` 测试 |
 | AW-REQ-036 | 重组器同时跟踪 ≤8 个未完成帧，允许跨帧乱序，重复片幂等，元数据冲突拒绝；`missing_words_for` 支持大帧缺片。 | `VideoReassembler`、`MAX_PENDING_FRAMES` | `tracks_multiple_frames_concurrently`、property 测试 |
 | AW-REQ-037 | 可靠流缺片后 20 ms 未补齐发一次 `RequestKeyframe`；`SliceNack` 固定 12 B + 0–16 个 8 B 扩展字，总长 ≤132 B，旧 12 B 兼容。 | `SliceRecovery`、`plane::SliceNack` | `recovery_nacks_then_requests_keyframe_after_20ms`、扩展 NACK 测试 |
-| AW-REQ-038 | DATAGRAM 视频使用 20 B 头、1100 B MTU、1080 B 载荷、最多 1024 片；支持 KEY/PARITY 标志与每组 16 片的 XOR FEC（每组恢复 1 丢片）。 | `src/video_datagram.rs` | 大帧 NACK、FEC 恢复测试 |
+| AW-REQ-038 | DATAGRAM 视频使用 20 B 头、1100 B MTU、1080 B 载荷、最多 1024 片；支持 KEY/PARITY 标志与每组 16 片的 XOR FEC。受保护范围限于满组内、且非帧尾那一片的单个丢片：发送方不为“覆盖短尾片的满组”生成校验片，接收方不还原最后一个数据分片槽位；其余丢片走 `SliceNack`/IDR。并发未完成帧 ≤ 8（`MAX_PENDING_DATAGRAM_FRAMES`），超出淘汰最早到达的帧。 | `src/video_datagram.rs` | 大帧 NACK、FEC 恢复测试；`fec_does_not_reconstruct_the_final_fragment`、`short_tail_loss_is_not_recovered_into_an_oversized_frame`、`pending_frames_are_capped_and_oldest_is_evicted`、`evicted_frame_reopens_from_scratch` |
 
 ### 3.5 文件与剪贴板
 
 | ID | 需求 | 代码证据 | 验收 |
 |---|---|---|---|
-| AW-REQ-040 | 文件 ≤8 GiB、≤8192 块；块 64 KiB–4 MiB、credit≥1；默认 1 MiB×8；自适应按 BDP 计算块/credit。 | `FileWindowConfig`、`adaptive` | `adaptive_file_window_scales_with_bdp` |
+| AW-REQ-040 | 文件 ≤8 GiB、≤8192 块；块 64 KiB–4 MiB；**credit 2–64**（`FileOffer.credit` 越界拒绝，省略则取默认 8）；默认 1 MiB×8；自适应按 BDP 计算块/credit。`FileAck.credit = 0` 表示暂停发送，不走窗口校验。 | `FileWindowConfig`、`validate_file_offer`、`adaptive` | `adaptive_file_window_scales_with_bdp`、`file_credit_is_validated_into_the_documented_range`、`file_offer_credit_outside_range_is_rejected`、`ack_with_zero_credit_pauses_instead_of_being_rejected` |
 | AW-REQ-041 | `FileOffer.credit` 是窗口契约；接收端必须用它建窗口并继续在 ACK 广告同一 credit，不能固定 8。 | `validate_file_offer`、`FileRecvWindow::ack` | `file_offer_carries_credit_into_window`、`ack_keeps_receiver_credit` |
 | AW-REQ-042 | 发送窗口只允许 `peer_credit-in_flight` 个块；ACK 推进 `acked_upto`；跨边界/超尾/空洞/重复分别处理。 | `FileSendWindow`/`FileRecvWindow` | transfer 单测 |
 | AW-REQ-043 | 位图 LSB-first，尾位必须为 0；支持连续前缀与稀疏块；`count`/`is_full` 为 O(1)，`first_missing` 按字节扫描。 | `FileBitmap` | 位图/边界测试 |

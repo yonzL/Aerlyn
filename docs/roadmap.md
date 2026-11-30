@@ -1,11 +1,14 @@
 # Roadmap
 
-当前版本：**1.1.0**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
+当前版本：**1.2.2**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
 
 ## 已完成
 
 - 1.0.0：协议核心、握手/恢复、六平面、文件/剪贴板/音频、验收矩阵冻结。
 - 1.1.0：文件平面拆 upload/download；`FileDone`/`FileError` 双向；`MAX_VIDEO_FRAGMENTS` 与 `MAX_FRAGMENTS` 分名。
+- 1.2.0：功能位、Unknown 转发、`display_key`、语义光标、golden bytes、PrivacyState、PreviewSubscription/contract。
+- 1.2.1：修复 Clippy 与文档路径；wire 仍 `400`。
+- 1.2.2：FEC 不再还原帧尾短分片；DATAGRAM 重组器并发帧上限 8；`FileOffer.credit` 收敛到 2–64；wire 仍 `400`。
 
 ## 维护中
 
@@ -13,9 +16,9 @@
 - 传输适配器契约（`MessageIo` / `Transport`）的边界说明。
 - 历史审计页与当前规范的区分。
 
-## 未排期
+## 规划中（未实现）
 
-- 2.0.0 版本协商；只有出现真实的跨大版本共存需求时才启动。
+- 2.0 路线：API 可演进性、会话权限、输入/显示/剪贴板、媒体/多 viewer、韧性/可观测、一致性与冻结；详见 [2.0 路线图](design/2.0-roadmap.md)。2.0 仍定位为远程看/控，不含执行面。
 - standalone 内的 client/host 示例；当前边界是只发布 wire。
 - 编解码器、文件系统、压缩、SHA-256 的产品级实现；这些属于宿主。
 
