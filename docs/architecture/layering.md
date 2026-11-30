@@ -1,3 +1,11 @@
+---
+id: aerlyn-wire-layering
+type: module-design
+title: 分层与传输边界
+status: active
+references: [aerlyn-wire-protocol]
+---
+
 # 分层与传输边界
 
 本文说明 `aerlyn-wire` 与传输适配器、宿主应用之间的契约。它不是线格式规范；线格式见 [protocol.md](protocol.md)。

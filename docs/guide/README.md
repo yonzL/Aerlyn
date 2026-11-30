@@ -104,7 +104,7 @@ let msg = read_control_msg(&mut io)?;
 ```
 
 - 控制消息是 ch0 JSON，上限 1 MiB；握手阶段 128 KiB。
-- `ControlMessage` 有 53 个 typed 变体与 `Unknown`；未知 type 保留原始 JSON。
+- `ControlMessage` 有 55 个 typed 变体与 `Unknown`；未知 type 保留原始 JSON。
 - 用 `SessionMachine` 处理方向、状态、视频生命周期、文件任务、剪贴板序号与 Ping/Pong；不要在各处手写方向表。
 
 ## 5. 视频

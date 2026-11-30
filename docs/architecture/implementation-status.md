@@ -19,6 +19,8 @@ related:
 
 ## 1. 测试基线
 
+> **1.0.0 冻结时的多 crate 快照**：下段命令引用 `opsdesk-*` 与 `tools/*.sh`，standalone 拆分后不在本仓库，**无法复现**。当前可执行基线见 §1.1。
+
 ```text
 cargo test -p aerlyn-wire -p opsdesk-net -p opsdesk-service -p opsdesk-client-core -p opsdesk-codec -p opsdesk-lan --offline
 aerlyn-wire:                 174 unit + 1 plane_loopback + 7 spec_consistency + 5 flow
@@ -45,6 +47,30 @@ VM LAN 探针:           opsdesk-lan/lan_probe：Win11 192.168.99.244（2026-11-
 合计:                 316 passed, 0 failed；另有 4 个 ignored 回归测试（95s 空闲、P0 内存、P0 QUIC、15s 心跳黑洞）
 ```
 
+### 1.1 standalone 当前基线
+
+本仓库只有一个 crate 与一个无依赖的 `aerlyn-contract`，全部测试不需要网络、编码器或 `opsdesk-*`：
+
+```bash
+cargo test --offline
+cargo test --test spec_consistency --offline
+cargo fmt --check
+cargo clippy --all-targets --offline -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
+```
+
+| target | 数量 |
+|---|---:|
+| `src/lib.rs` 单元测试 | 193 |
+| `tests/contract_sync.rs` | 1 |
+| `tests/golden_bytes.rs` | 5 |
+| `tests/plane_loopback.rs` | 1 |
+| `tests/spec_consistency.rs` | 7 |
+| `tests/v4_flow.rs` | 5 |
+| **合计** | **212 passed / 0 failed / 0 ignored** |
+
+数字随 `cargo test` 变化，本表只作为 1.2.2 发布时的快照；其它文档不得复述具体数字，需要时引用本节。
+
 ## 2. 已实现
 
 | 模块 | 内容 |
@@ -55,7 +81,7 @@ VM LAN 探针:           opsdesk-lan/lan_probe：Win11 192.168.99.244（2026-11-
 | `media.rs` | 36B `MediaHeader` 编解码、rect、frag、`decode_any` 保留未知 codec、extradata 校验 |
 | `fragment.rs` | 视频帧 256 KiB 切片（`frag_count≤64`）、`LAST_FRAG` 规则、乱序/重复/缺口重组；`HostSession::send_video_rects` 自动切片，`ClientSession::recv_video_frame` 走 `VideoReassembler` |
 | `quality.rs` | LOSSLESS / TEXT / BALANCED / MOTION，码率/fps/chroma 映射 |
-| `message.rs` | 握手 + 视频 control + 53 个已结构化 control 类型（`CONTROL_MESSAGE_TYPES`）；未知 type 原样保留 |
+| `message.rs` | 握手 + 视频 control + 55 个已结构化 control 类型（`CONTROL_MESSAGE_TYPES`）；未知 type 原样保留 |
 | `control.rs` | ErrorReply / VideoStop / RequestKeyframe / Display / Input / File / Clip / Audio / HostStats / Ping/Pong / Resume / ChannelHello / SessionInfo 等 |
 | `plane.rs` | StreamHello/StreamEnd/FileEnd/FileChunkZstd/FileResumeHint/CursorShapeHeader/CursorReset/AudioFmt/NetReport/SliceNack 固定头 |
 | `ext.rs` | 通用 TLV `Extensions`：最多 64 项/4096 B、已知 tag 去重、未知 tag 跳过并计数、截断/尾随/超限校验；尚未嵌入现有消息 |
@@ -87,7 +113,7 @@ VM LAN 探针:           opsdesk-lan/lan_probe：Win11 192.168.99.244（2026-11-
 
 ## 3. 尚未实现（按冻结条件）
 
-- **control 注册表缺口**：53 个类型已结构化并接入 `SessionMachine`；`ResumeTicket` 能从 `ServerConfig` 经 `Welcome` 透传到双方 `Session`，并有 id/nonce/过期校验、`TicketStore` 登记/原子换票/旧票作废与 `client_resume`/`server_resume`。
+- **control 注册表缺口**：55 个类型已结构化并接入 `SessionMachine`；`ResumeTicket` 能从 `ServerConfig` 经 `Welcome` 透传到双方 `Session`，并有 id/nonce/过期校验、`TicketStore` 登记/原子换票/旧票作废与 `client_resume`/`server_resume`。
 - **数据面缺口**：`FileSendWindow` / `FileRecvWindow` 已实现块序与 credit，`FileChunk` / `FileChunkZstd` / `FileResumeHint` / `CursorShape` / `ClipData` / `AudioFrame` 已有线格式与边界校验；`file_stream.rs` 已有真实文件顺序读源、zstd、临时落盘、整文件 SHA-256、`FileDigestIndex`/`resume_accept`、`open_from_accept`/`resume` 连续前缀恢复；六平面已有内存回环；`FileResumeHint` 已能驱动 `send_file_stream_from` + `FileRecvSink::resume` 的连续前缀恢复，稀疏窗口与 `FileSparseSendStream`/`FileSparseRecvSink` 已支持按位图乱序调度，`send_file_stream_sparse`/`recv_file_chunks_sparse` 已接进常驻会话；`opsdesk-net` 已提供 `ReconnectPolicy`/`run_with_reconnect` 退避重试，`ClientSession::resume_state()`/`resume_or_connect_from_state()` 可携带快照优先 `Resume`；`lan_probe --reconnect 2 --drop-first` 已验证首次连接关闭后第二次连接走 `CLIENT_RESUME_ATTEMPT`/`SERVER_RESUME_ATTEMPT` 并再次 `PONG`。`watchdog` 已含自动检测/重建循环；仍缺 endpoint/connector 的库级管理、会话层自动选路、真实 Opus 打包；`StreamHello` 会话内切换已由 T16 覆盖。
 - **全平面编排（部分）**：`HostSession`/`ClientSession` 已提供协商后的常驻 control + 六平面 typed 收发，文件平面另有 `send_file_stream`/`recv_file_chunks` 顺序驱动，并有输入/剪贴板/文件/HostStats/流生命周期回环测试；`QuicConnection` 已在真实 QUIC 上验证完整握手/协商，`PlaneConnection` 已提供 8 条按 channel 路由的 bidi 流，并设静态优先级 `[100,90,50,10,60,40,30,20]`，`set_priority`/`set_priorities` 可动态调整；LAN 探针自 0.5.0 起默认 8 流（`DEFAULT_MULTISTREAM=true`，`--single-stream` 回退兼容），本地与 Win11 VM LAN 均已验证握手、Ping→Pong、断线 Resume 与文件块传输；本地并发测试 100 轮 64 KiB 文件 + input + video，video p95 168.4→450.4 µs（增量 282 µs）、input p95 506.4 µs。动态权重已接 `PlanePriorities` 控制面；还没有服务端主动开流、常驻并发循环、服务端输入注入/光标渲染的应用实现；客户端 Opus 播放已接本地链路，但缺网络抖动/丢包注入与 A/V sync 开关。
 - **输入面**：`InputBatch` 结构已有，但没有 server 注入、sequence/InputStatus 完整闭环。

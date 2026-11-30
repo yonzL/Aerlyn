@@ -2,14 +2,11 @@
 id: aerlyn-wire-v4
 type: architecture-design
 title: Aerlyn Wire 协议 1.0.0（已冻结）
-status: 1.0.0                # 2026-11-21 冻结（tag v1.0.0）
+status: deprecated # 历史档案；线格式权威已移到 aerlyn-wire-protocol
 date: 2026-11-16
-version: 1.0.0                # 接口/功能/修补 = 1.0.0；wire proto_version = 400
+version: 1.0.0 # 接口/功能/修补 = 1.0.0；wire proto_version = 400
 supersedes: V3 规范（历史档案，未随 standalone 迁移）
-references:
-  - docs/44-v3-vs-rustdesk-vnc-rdp.md
-  - docs/43-rtc-webrtc-assessment.md
-  - docs/40-protocol-review-v2.md
+references: [aerlyn-wire-protocol]
 tags: [protocol, quic, codec, av1, hevc, vp9, h264, vp8]
 ---
 

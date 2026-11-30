@@ -1,7 +1,11 @@
 ---
-status: draft
+id: aerlyn-wire-requirements
+type: goal-and-requirements
+title: Aerlyn Wire 需求规格（代码反推）
+status: active
+references: [aerlyn-wire-protocol]
 scope: aerlyn-wire
-basis: 1.0.0 冻结线（tag v1.0.0）；1.1.0 只增量补充双向文件流，见 protocol.md §8
+basis: 1.2.2（wire `400`）；1.0.0 冻结基线，1.1.0 补双向文件流，1.2.x 补功能位/未知消息/语义光标/隐私态/预览订阅并收紧 FEC、重组器上限与 file credit
 method: 从 public API、类型不变量、编码器/解码器校验和测试反推；不以旧规格中的计划项为依据
 ---
 
@@ -46,7 +50,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 - 真实编码/解码、像素转换、压缩、SHA-256 计算；
 - 文件系统、剪贴板、音频设备、输入注入；
 - UI、会话窗口、重连循环；
-- 版本协商（0.6.x 线只有单值 `version`；不做区间协商，2.0.0 才设计协商）。
+- 版本协商（1.x 线只有单值 `version`；不做区间协商；wire 协商/降级留到 3.0，见 [`design/versioning.md`](../design/versioning.md)）。
 
 ## 2. 不变量
 
@@ -65,7 +69,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 
 | ID | 需求 | 代码证据 | 验收 |
 |---|---|---|---|
-| AW-REQ-001 | `aerlyn-wire` 只依赖 `MessageIo` 的 6 个动作：`recv`、`recv_control`（默认退化 `recv`，多流实现只取 ch0）、`recv_timeout`、`send`、`flush`、`close`；不依赖 socket/async 运行时。 | `src/transport.rs`；`tools/check_layering.sh` | `LAYERING_OK`；`MessageIo` 可在 `MemoryConnection`/`ChoppyConnection` 上实现 |
+| AW-REQ-001 | `aerlyn-wire` 只依赖 `MessageIo` 的 6 个动作：`recv`、`recv_control`（默认退化 `recv`，多流实现只取 ch0）、`recv_timeout`、`send`、`flush`、`close`；不依赖 socket/async 运行时。 | `src/transport.rs`；`Cargo.toml` 仅 `serde`/`serde_json`/`sha2` | `MessageIo` 可在 `MemoryConnection`/`ChoppyConnection` 上实现（`src/memory.rs` 单测）；依赖清单无网络/async crate |
 | AW-REQ-002 | `recv_timeout` 超时返回 `WouldBlock`，正常关闭返回 `Ok(None)`；默认实现可返回 `Unsupported`。 | `src/transport.rs` | `memory::tests`、`channel` timeout 测试 |
 | AW-REQ-003 | ch0 使用 `[u32 len][JSON]`；长度必须等于实际缓冲减 4，空消息/超限/尾随都拒绝。 | `src/channel.rs::read_control_bytes_limit` | control 长度越界测试 |
 | AW-REQ-004 | 非 ch0 帧头固定 9 B：`u8 channel`、`u16 type`、`u16 flags`、`u32 len`，后接 payload；单帧 ≤16 MiB。 | `src/channel.rs::encode_frame`/`parse_frame` | `channel` 单测；分帧 property 测试 |
@@ -76,7 +80,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 
 | ID | 需求 | 代码证据 | 验收 |
 |---|---|---|---|
-| AW-REQ-010 | 0.6.x 使用单值 `version`，双方必须相等；不做版本区间协商。 | `ClientConfig.version`、`ServerConfig.version`、`handshake` | 版本不等返回 `VersionMismatch` |
+| AW-REQ-010 | 1.x 使用单值 `version`，双方必须相等；不做版本区间协商。 | `ClientConfig.version`、`ServerConfig.version`、`handshake` | 版本不等返回 `VersionMismatch` |
 | AW-REQ-011 | 握手为 Hello →（Challenge+Welcome）→ Auth；Challenge/Welcome 可同航班发出，Auth 通过后才接受业务消息。 | `src/handshake.rs:229-317` | 握手/签名失败测试 |
 | AW-REQ-012 | `nonce` 与 `host_fp` 必须各 32 B；`caps_required` 必须是 host `caps` 的子集。 | `require_32`、`server_handshake` | 32 B/required 缺失测试 |
 | AW-REQ-013 | 签名转录固定为 `nonce(32) ‖ u16be alpn_major ‖ u16be version ‖ host_fp(32) ‖ u64be caps ‖ u64be caps_required ‖ sha256(caps_ext) ‖ public_key`。 | `src/handshake.rs::transcript` | `transcript_covers_alpn_caps_required_and_ext_hash` |
@@ -91,7 +95,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 
 | ID | 需求 | 代码证据 | 验收 |
 |---|---|---|---|
-| AW-REQ-020 | `ControlMessage` 有 53 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
+| AW-REQ-020 | `ControlMessage` 有 55 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
 | AW-REQ-021 | JSON 使用 `type` 字段分派；`to_json` 生成同一 tag；未知类型原样回写。 | `message.rs` | `full_control_registry_roundtrip` |
 | AW-REQ-022 | control 类型表、`type_name`、分派由同一张表生成；新增类型不得只改一处。 | `control_dispatch!` | `control_registry_matches_spec` |
 | AW-REQ-023 | 状态机必须按方向表拒绝错误方向；`Unknown` 在状态机中静默忽略，不得 panic。 | `src/machine.rs`、`direction_allowed` | `machine` 方向/Unknown 测试 |
@@ -148,7 +152,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 - 不实现文件系统、压缩、SHA-256 计算、原子 rename；
 - 不实现 UI、剪贴板/音频设备、输入注入；
 - 不把 `opsdesk-service` 的参考编排当成协议强制行为；
-- 不在 0.5.0 线做版本协商或跨大版本兼容。
+- 不在 1.x 线做版本协商或跨大版本兼容。
 
 ## 5. 追溯
 
@@ -161,14 +165,14 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 | 文件/剪贴板 | `src/transfer.rs`、`src/control.rs`、`src/payload.rs` |
 | 音频/反馈 | `src/audio.rs`、`src/plane.rs`、`src/timing.rs` |
 
-验收命令：
+验收命令（本仓库自包含，不需要网络、编码器或 `opsdesk-*`）：
 
 ```bash
-cargo test -p aerlyn-wire --offline
-cargo test -p aerlyn-wire -p opsdesk-net -p opsdesk-service \
-  -p opsdesk-client-core -p opsdesk-lan --offline
-bash tools/check_layering.sh
-bash tools/p0_audit.sh
+cargo test --offline
+cargo test --test spec_consistency --offline
+cargo fmt --check
+cargo clippy --all-targets --offline -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 ```
 
-通过只说明本文件列出的可测条款成立；不代表 1.0.0 冻结或产品端到端完成。
+通过只说明本文件列出的可测条款成立；不代表产品端到端完成。当前测试基线见 [`implementation-status.md` §1.1](implementation-status.md#11-standalone-当前基线)。

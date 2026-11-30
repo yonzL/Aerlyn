@@ -1,9 +1,11 @@
 ---
-title: Aerlyn Wire 协议规范 1.2.0
+id: aerlyn-wire-protocol
+type: architecture-design
+title: Aerlyn Wire 协议规范 1.2.0（wire 400）
+status: active
 version: 1.2.0
 wire_proto_version: 400
 alpn: aerlyn/4
-status: 1.2.0（功能线）
 date: 2026-11-21
 ---
 

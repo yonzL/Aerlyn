@@ -452,7 +452,7 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         "docs/architecture/requirements.md 的需求 ID 集合漂移"
     );
     for needle in [
-        "53 个已结构化类型",
+        "55 个已结构化类型",
         "Auth→Welcome 3 s",
         "clock_skew_ppm",
         "36 B",
