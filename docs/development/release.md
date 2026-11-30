@@ -29,7 +29,7 @@ cargo doc --no-deps
 
 ## Tag 规则
 
-- 已发布 tag 不移动、不重写。
+- 已发布 tag 不移动、不重写。唯一例外见 [`design/versioning.md`](../design/versioning.md) 的「一次性例外（2026-12-01）」：`v1.2.2` 在发布当天被移到包含 P1 文档清理的提交。
 - standalone 仓库只保留当前需要的 tag；历史 0.x tag 不迁入。
 - 产品通过 Git tag 依赖：
   ```toml
