@@ -352,9 +352,9 @@ impl VideoReassembler {
 /// 缺片恢复状态机：先发一次 `SliceNack`，20 ms 后仍缺则请求关键帧。
 ///
 /// 它不持有连接，也不起后台线程；调用方在收到切片/定时轮询时驱动：
-/// 1. 每次 `push` 后把 `missing_bitmap()`、当前时间交给 [`observe`]；
-/// 2. 周期性调用 [`poll`]，返回 `RequestKeyframe` 时发送并清空该帧；
-/// 3. 完整帧到达后调用 [`complete`]。
+/// 1. 每次 `push` 后把 `missing_bitmap()`、当前时间交给 [`SliceRecovery::observe`]；
+/// 2. 周期性调用 [`SliceRecovery::poll`]，返回 `RequestKeyframe` 时发送并清空该帧；
+/// 3. 完整帧到达后调用 [`SliceRecovery::complete`]。
 #[derive(Debug, Default)]
 pub struct SliceRecovery {
     frame_id: Option<u32>,

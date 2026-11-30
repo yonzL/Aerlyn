@@ -118,6 +118,6 @@ pub use transport::MessageIo;
 pub use video_datagram::{
     fragment_video as fragment_video_datagram, fragment_video_fec as fragment_video_fec_datagram,
     VideoDatagram, VideoDatagramError, VideoDatagramFrame, VideoDatagramHeader,
-    VideoDatagramReassembler, MAX_VIDEO_FRAGMENTS, VIDEO_DATAGRAM_HEADER, VIDEO_DATAGRAM_KEY,
-    VIDEO_DATAGRAM_MTU, VIDEO_DATAGRAM_PAYLOAD,
+    VideoDatagramReassembler, MAX_PENDING_DATAGRAM_FRAMES, MAX_VIDEO_FRAGMENTS,
+    VIDEO_DATAGRAM_HEADER, VIDEO_DATAGRAM_KEY, VIDEO_DATAGRAM_MTU, VIDEO_DATAGRAM_PAYLOAD,
 };
