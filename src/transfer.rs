@@ -148,8 +148,8 @@ impl FileWindowConfig {
                 "file block must be 64 KiB..=4 MiB",
             ));
         }
-        if credit == 0 {
-            return Err(TransferError::BadConfig("file credit must be > 0"));
+        if !(2..=64).contains(&credit) {
+            return Err(TransferError::BadConfig("file credit must be 2..=64"));
         }
         if size > MAX_FILE_BYTES {
             return Err(TransferError::BadConfig("file size must be <= 8 GiB"));
@@ -1190,6 +1190,75 @@ mod tests {
         assert!(FileWindowConfig::with_block(MAX_FILE_BYTES + 1, 1 << 20, 8).is_err());
         assert!(FileWindowConfig::with_block(MAX_FILE_BYTES, 64 << 10, 8).is_err());
         assert!(FileWindowConfig::with_block(1, 1 << 20, 0).is_err());
+    }
+
+    /// §8.2 / §12.3：credit 必须落在 2–64。
+    #[test]
+    fn file_credit_is_validated_into_the_documented_range() {
+        for credit in [0u16, 1, 65, 1_000, u16::MAX] {
+            assert!(
+                FileWindowConfig::with_block(1 << 20, 64 << 10, credit).is_err(),
+                "credit={credit} 必须被拒绝"
+            );
+        }
+        for credit in [2u16, 8, 64] {
+            assert!(
+                FileWindowConfig::with_block(1 << 20, 64 << 10, credit).is_ok(),
+                "credit={credit} 必须被接受"
+            );
+        }
+    }
+
+    /// 对端在 `FileOffer` 里声明越界 credit 时必须被拒绝，而不是静默采纳。
+    #[test]
+    fn file_offer_credit_outside_range_is_rejected() {
+        use crate::control::FileOffer;
+
+        let mut offer = FileOffer {
+            task_id: 2,
+            dir: String::new(),
+            name: "b.bin".into(),
+            size: 150_000,
+            sha256: Vec::new(),
+            block_size: 64 << 10,
+            credit: 8,
+            block_sha_root: Vec::new(),
+            mtime_ms: 0,
+            conflict: 1,
+            compress: false,
+            resume: false,
+            extensions: Vec::new(),
+        };
+        assert!(validate_file_offer(&offer).is_ok());
+
+        offer.credit = 60_000;
+        assert!(matches!(
+            validate_file_offer(&offer),
+            Err(TransferError::BadConfig(_))
+        ));
+        offer.credit = 1;
+        assert!(validate_file_offer(&offer).is_err());
+
+        // 省略 credit 的对端仍用 serde 默认值 8，不受收紧影响。
+        let parsed: FileOffer =
+            serde_json::from_str(r#"{"task_id":3,"dir":"","name":"c.bin","size":150000}"#).unwrap();
+        assert_eq!(parsed.credit, DEFAULT_FILE_CREDIT);
+        assert!(validate_file_offer(&parsed).is_ok());
+    }
+
+    /// `FileAck.credit = 0` 是「暂停发送」，不走窗口配置校验，不能被一并拒掉。
+    #[test]
+    fn ack_with_zero_credit_pauses_instead_of_being_rejected() {
+        let config = FileWindowConfig::with_block(150_000, 64 << 10, 8).unwrap();
+        let mut send = FileSendWindow::new(config);
+        assert!(send.next_chunk().is_some());
+        send.on_ack(FileAck {
+            received_upto: 0,
+            credit: 0,
+        })
+        .unwrap();
+        assert_eq!(send.available(), 0);
+        assert!(send.next_chunk().is_none());
     }
 
     #[test]
