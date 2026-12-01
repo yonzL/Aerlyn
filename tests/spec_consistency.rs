@@ -715,3 +715,46 @@ fn protocol_spec_error_codes_match_code() {
     );
     assert!(ErrorCode::from_code(52).is_none(), "52 必须保持保留空洞");
 }
+
+const MIGRATION_DOC: &str = include_str!("../docs/design/api-migration-2.0.md");
+const LIB_SOURCES: &[(&str, &str)] = &[
+    ("src/control.rs", include_str!("../src/control.rs")),
+    ("src/message.rs", include_str!("../src/message.rs")),
+    ("src/error.rs", include_str!("../src/error.rs")),
+    ("src/data.rs", include_str!("../src/data.rs")),
+    ("src/payload.rs", include_str!("../src/payload.rs")),
+    ("src/handshake.rs", include_str!("../src/handshake.rs")),
+];
+
+/// `#[non_exhaustive]` 是给下游看的承诺，必须写进迁移指南；新增一个这样的公开
+/// 类型却忘了更新指南，这里就会失败。
+#[test]
+fn migration_guide_lists_every_non_exhaustive_type() {
+    let mut listed = 0;
+    for (file, src) in LIB_SOURCES {
+        let lines: Vec<&str> = src.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim() != "#[non_exhaustive]" {
+                continue;
+            }
+            let decl = lines
+                .get(i + 1)
+                .unwrap_or_else(|| panic!("{file} 的 `#[non_exhaustive]` 后面没有类型声明"));
+            let name = decl
+                .trim()
+                .strip_prefix("pub struct ")
+                .or_else(|| decl.trim().strip_prefix("pub enum "))
+                .and_then(|rest| rest.split(&[' ', '{'][..]).next())
+                .unwrap_or_else(|| panic!("{file} 的 `{decl}` 不是 pub struct/enum"));
+            assert!(
+                MIGRATION_DOC.contains(&format!("`{name}`")),
+                "docs/design/api-migration-2.0.md 没有登记 `#[non_exhaustive]` 的 {name}（{file}）"
+            );
+            listed += 1;
+        }
+    }
+    assert!(
+        listed >= 30,
+        "应该至少有 30 个公开类型带 #[non_exhaustive]，实际 {listed}"
+    );
+}

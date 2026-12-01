@@ -884,11 +884,7 @@ impl Ping {
 
 impl Pong {
     pub fn new(seq: u32, ts_ms: u64, rtt_ms: u32) -> Self {
-        Self {
-            seq,
-            ts_ms,
-            rtt_ms,
-        }
+        Self { seq, ts_ms, rtt_ms }
     }
 }
 

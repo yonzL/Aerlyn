@@ -72,10 +72,7 @@ fn feature_bits_are_fully_registered() {
     let contract = contract_bits(c::FEATURE_BITS);
     let engine: BTreeMap<String, u64> = [
         ("FEATURE_PRIVACY", aerlyn_wire::FEATURE_PRIVACY),
-        (
-            "FEATURE_DISPLAY_MODES",
-            aerlyn_wire::FEATURE_DISPLAY_MODES,
-        ),
+        ("FEATURE_DISPLAY_MODES", aerlyn_wire::FEATURE_DISPLAY_MODES),
         ("FEATURE_TEXT_INPUT", aerlyn_wire::FEATURE_TEXT_INPUT),
         ("FEATURE_PREVIEW", aerlyn_wire::FEATURE_PREVIEW),
         (
@@ -97,7 +94,10 @@ fn feature_bits_are_fully_registered() {
     .into_iter()
     .map(|(n, b)| (n.to_owned(), b))
     .collect();
-    assert_eq!(contract, engine, "aerlyn-contract 的 FEATURE_BITS 与引擎漂移");
+    assert_eq!(
+        contract, engine,
+        "aerlyn-contract 的 FEATURE_BITS 与引擎漂移"
+    );
     assert_eq!(
         FeatureCaps::ALL.bits().count_ones() as usize,
         engine.len(),
@@ -113,10 +113,7 @@ fn fixed_lengths_are_fully_registered() {
         ("MAX_HANDSHAKE_CONTROL_LEN", MAX_HANDSHAKE_CONTROL_LEN),
         ("MAX_FRAME_LEN", MAX_FRAME_LEN),
         ("MEDIA_HEADER_LEN", MEDIA_HEADER_LEN),
-        (
-            "STREAM_HELLO_LEN",
-            aerlyn_wire::plane::StreamHello::LEN,
-        ),
+        ("STREAM_HELLO_LEN", aerlyn_wire::plane::StreamHello::LEN),
         ("STREAM_END_LEN", aerlyn_wire::plane::StreamEnd::LEN),
         (
             "FILE_CHUNK_HEADER_LEN",
@@ -124,7 +121,10 @@ fn fixed_lengths_are_fully_registered() {
         ),
         ("FILE_ACK_LEN", aerlyn_wire::FileAck::LEN),
         ("FILE_END_LEN", aerlyn_wire::FileEnd::LEN),
-        ("FILE_CHUNK_ZSTD_LEN", aerlyn_wire::plane::FileChunkZstd::LEN),
+        (
+            "FILE_CHUNK_ZSTD_LEN",
+            aerlyn_wire::plane::FileChunkZstd::LEN,
+        ),
         (
             "FILE_RESUME_HINT_LEN",
             aerlyn_wire::plane::FileResumeHint::LEN,
@@ -150,13 +150,11 @@ fn fixed_lengths_are_fully_registered() {
     .map(|(n, v)| (n.to_owned(), v))
     .collect();
 
-    let contract: BTreeMap<String, usize> =
-        c::FIXED_LENS.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect();
-    assert_eq!(
-        contract.len(),
-        c::FIXED_LENS.len(),
-        "FIXED_LENS 有重复名称"
-    );
+    let contract: BTreeMap<String, usize> = c::FIXED_LENS
+        .iter()
+        .map(|(n, v)| ((*n).to_owned(), *v))
+        .collect();
+    assert_eq!(contract.len(), c::FIXED_LENS.len(), "FIXED_LENS 有重复名称");
     assert_eq!(contract, engine, "aerlyn-contract 的 FIXED_LENS 与引擎漂移");
 }
 

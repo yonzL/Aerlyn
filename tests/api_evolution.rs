@@ -12,10 +12,9 @@
 use aerlyn_wire::{
     ClientConfig, ClipAccept, ClipAck, ClipData, ClipDataHeader, ClipOffer, CodecConfig,
     ControlMessage, DisplayChanged, DisplayInfo, DisplayList, ErrorClass, ErrorCode, ErrorInfo,
-    FileAccept, FileCancel, FileDelete, FileGet, FileList, FileMkdir, FileOffer, FileRename,
-    Hello, HostStats, InputConfig, InputState, InputStatus, Ping, Pong, PreviewSubscription,
-    PrivacyState, ResumeResult, SendCad, ServerConfig, VideoAdjusted, VideoConfig, VideoReady,
-    Welcome,
+    FileAccept, FileCancel, FileDelete, FileGet, FileList, FileMkdir, FileOffer, FileRename, Hello,
+    HostStats, InputConfig, InputState, InputStatus, Ping, Pong, PreviewSubscription, PrivacyState,
+    ResumeResult, SendCad, ServerConfig, VideoAdjusted, VideoConfig, VideoReady, Welcome,
 };
 
 /// A 清单的每一个类型都必须能从这里构造出来；漏掉一个类型时本测试不会失败，
@@ -121,7 +120,6 @@ fn defaults_agree_with_serde_defaults() {
     assert_eq!(input.enabled, InputConfig::default().enabled);
     assert_eq!(input.keyboard, InputConfig::default().keyboard);
 
-    let display: DisplayInfo =
-        serde_json::from_str(r#"{"id":0,"x":0,"y":0,"w":1,"h":1}"#).unwrap();
+    let display: DisplayInfo = serde_json::from_str(r#"{"id":0,"x":0,"y":0,"w":1,"h":1}"#).unwrap();
     assert_eq!(display.scale, DisplayInfo::default().scale);
 }
