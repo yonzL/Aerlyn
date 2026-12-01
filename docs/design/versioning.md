@@ -6,13 +6,17 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 
 | 项目 | 值 |
 |---|---|
-| crate 版本 | `1.2.2` |
+| crate 版本 | `1.2.3` |
 | wire `proto_version` | `400` |
 | ALPN | `aerlyn/4` / `aerlyn/4-tcp` |
 | 冻结基线 | `v1.0.0` |
-| 当前协议标签 | `v1.2.2` |
+| 当前协议标签 | `v1.2.3` |
 
 1.2.2 是 1.2.0 功能线的补丁版本：收敛视频 FEC 的受保护范围与其重组器并发上限、把 `FileOffer.credit` 校验收敛到规范的 2–64、修正规范中的矛盾条款；wire 仍 `400`，消息 ID 与字段不变。1.2.1 只修 Clippy 与文档路径。1.2.0 的功能集见发布历史。
+
+1.2.3 是**纯文档**补丁：把规范、需求与测试基线统一锁到 `protocol.md`（新增 §12.6 文件协商消息字段、附录 C 去重、补 `AW-REQ-055`–`057`），并把已发布 tag 内互相矛盾的版本标注对齐。wire 仍 `400`，无 Rust API 或线格式变化。
+
+> **为什么文档-only 也发版**：`v1.2.2` 的 tag 内 `protocol.md` 标题写作 1.2.0，而本页写作当前标签 `v1.2.2`——发布物自身不自洽。1.2.3 只修这件事，**不构成「文档变更就要发版」的先例**；以后的文档-only 变更仍不发版。
 
 ## 1.x 规则
 
@@ -25,7 +29,7 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 ## 库版本与 wire 版本的关系
 
 ```text
-库版本 1.2.2  ──  package / API / 文档
+库版本 1.2.3  ──  package / API / 文档
 wire 400      ──  线格式 / 消息 ID / 字段
 ```
 
@@ -36,10 +40,10 @@ wire 400      ──  线格式 / 消息 ID / 字段
 - standalone 仓库：`git@github.com:yonzL/Aerlyn.git`。
 - 产品通过 Git tag 依赖，不通过本地路径：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v1.2.2" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v1.2.3" }
   ```
 - 发布新 tag 后，宿主更新依赖并刷新 `Cargo.lock`。
-- `v1.0.0` 是冻结基线，不重写历史；`v1.2.2` 是当前协议版本。
+- `v1.0.0` 是冻结基线，不重写历史；`v1.2.3` 是当前协议版本。
 
 ## 文档变更
 

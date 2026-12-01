@@ -1,6 +1,6 @@
 # Roadmap
 
-当前版本：**1.2.2**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
+当前版本：**1.2.3**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
 
 ## 已完成
 
@@ -9,6 +9,7 @@
 - 1.2.0：功能位、Unknown 转发、`display_key`、语义光标、golden bytes、PrivacyState、PreviewSubscription/contract。
 - 1.2.1：修复 Clippy 与文档路径；wire 仍 `400`。
 - 1.2.2：FEC 不再还原帧尾短分片；DATAGRAM 重组器并发帧上限 8；`FileOffer.credit` 收敛到 2–64；wire 仍 `400`。
+- 1.2.3：纯文档：规范/需求/测试基线统一锁到 `protocol.md`，新增 §12.6 文件协商消息字段；wire 仍 `400`。
 
 ## 维护中
 

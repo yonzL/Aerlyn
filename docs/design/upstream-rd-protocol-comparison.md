@@ -1,7 +1,7 @@
 # 上游远程桌面协议对比与 2.x 吸收清单
 
 状态：调研结论与决策输入，**未实施**。  
-对照基线：Aerlyn Wire 1.2.2 / 2.0 路线图（wire `400`）。  
+对照基线：Aerlyn Wire 1.2.3 / 2.0 路线图（wire `400`）。  
 定位：本文只回答「CrossDesk 与 PiuLink 的远程桌面协议做了什么、Aerlyn 该不该学、学到哪个里程碑」。线格式仍以 [协议规范](../architecture/protocol.md) 为唯一权威，版本与门禁以 [2.0 路线图](2.0-roadmap.md) 为准。
 
 本文不引入执行面能力，不改变 2.0 的「远程看/控」边界，也不复制任何上游代码（见 §1.2）。
@@ -28,7 +28,7 @@ A 档里收益最高的三条，都是「Aerlyn 当前有已知缺口」的正�
 
 | 项目 | 来源 | 快照标识 | 协议定位 |
 |---|---|---|---|
-| Aerlyn Wire | 本仓库 | 1.2.2（wire `400`） | 纯协议核心：线格式、状态机、窗口、纯算法；传输/编解码在宿主 |
+| Aerlyn Wire | 本仓库 | 1.2.3（wire `400`） | 纯协议核心：线格式、状态机、窗口、纯算法；传输/编解码在宿主 |
 | CrossDesk | 本地归档 `D:\dev_ai\_upstream\crossdesk-mcp.zip` 解出的 `crossdesk-mcp/`；上游自述仓库 `https://github.com/kunkundi/crossdesk`（`README_ZH.md` 的 release/npm 徽章均指向它），媒体栈 `https://github.com/kunkundi/minirtc`（`.gitmodules`，本地为空目录） | **无 git 元数据**，按文件内容对照；归档时间 2026-11-26 | C++ 产品：WSS 协商 + MiniRTC（WebRTC 派生）媒体；`libs/wire` 是跨端共享线契约 |
 | PiuLink | `https://github.com/ATIpiu/PiuLink-Community` | `main` @ `ca8e198`（2026-11-30T15:36:50Z，2026-12-01 拉取）；`apps/stream-engine/upstream.json` 另记 `engineVersion=2026.516.143833-piulink.22`、`protocolVersion=2`、`releaseReady=false`，Sunshine 钉死 `v2026.516.143833` @ `14ffa6f` | 游戏串流：GameStream（RTSP over TLS + RTP + 加密 ENet）+ 自有 Rust 重实现 + 自有 ICE/QUIC 打洞隧道 |
 
@@ -321,7 +321,7 @@ A 档里收益最高的三条，都是「Aerlyn 当前有已知缺口」的正�
 
 ## 9. 相关页面
 
-- [协议规范 1.2.2](../architecture/protocol.md)：线格式、状态机、常量、§6.5 FEC 受保护范围
+- [协议规范 1.2.3](../architecture/protocol.md)：线格式、状态机、常量、§6.5 FEC 受保护范围
 - [需求规格](../architecture/requirements.md)：AW-REQ-001…063 与验收命令
 - [分层与传输边界](../architecture/layering.md)：B3/B4/B5 这类适配器策略的归属
 - [2.0 路线图](2.0-roadmap.md)：本文 A 档的落点与门禁

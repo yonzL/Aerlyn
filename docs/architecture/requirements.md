@@ -5,7 +5,7 @@ title: Aerlyn Wire 需求规格（代码反推）
 status: active
 references: [aerlyn-wire-protocol]
 scope: aerlyn-wire
-basis: 1.2.2（wire `400`）；1.0.0 冻结基线，1.1.0 补双向文件流，1.2.x 补功能位/未知消息/语义光标/隐私态/预览订阅并收紧 FEC、重组器上限与 file credit
+basis: 1.2.3（wire `400`）；1.0.0 冻结基线，1.1.0 补双向文件流，1.2.x 补功能位/未知消息/语义光标/隐私态/预览订阅并收紧 FEC、重组器上限与 file credit
 method: 从 public API、类型不变量、编码器/解码器校验和测试反推；不以旧规格中的计划项为依据
 ---
 

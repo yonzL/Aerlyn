@@ -25,7 +25,7 @@ Aerlyn Wire 的设计目标不是“把所有远程桌面功能塞进一个库�
 ## 设计档案
 
 - [V4 设计档案（1.0 前）](protocol-v4-archive.md)：冻结前的设计过程、上游对比、决策登记与实测旁注。它是历史记录，不是当前规范。
-- [版本策略](versioning.md)：1.0.0 冻结、1.2.2 当前、wire 400、tag 与依赖规则。
+- [版本策略](versioning.md)：1.0.0 冻结、1.2.3 当前、wire 400、tag 与依赖规则。
 - [2.0 路线图](2.0-roadmap.md)：2.0.0 API 可演进性、2.1 权限、2.2 输入/显示/剪贴板、2.3 媒体、2.4 韧性、2.5 冻结；不含执行面。
 - [上游协议对比与 2.x 吸收清单](upstream-rd-protocol-comparison.md)：与 CrossDesk / PiuLink 的远程桌面协议对照、A/B/C 分档、每条吸收项的落点与门禁。
 
@@ -33,4 +33,4 @@ Aerlyn Wire 的设计目标不是“把所有远程桌面功能塞进一个库�
 
 - [架构总览](../architecture/README.md)
 - [分层与传输边界](../architecture/layering.md)
-- [协议规范 1.2.2](../architecture/protocol.md)
+- [协议规范 1.2.3](../architecture/protocol.md)

@@ -8,7 +8,8 @@
 | `v1.1.0` | 历史 | 文件平面上传/下载双向流语义 |
 | `v1.2.0` | 历史 | 功能位、未知消息、display_key、语义光标、隐私态、预览订阅、golden bytes |
 | `v1.2.1` | 历史 | Clippy 清零；文档路径修正；无 wire/API 语义变化 |
-| `v1.2.2` | 当前 | FEC 尾片还原、DATAGRAM 重组器并发上限、`FileOffer.credit` 2–64 三处行为修正；wire 仍 `400` |
+| `v1.2.2` | 历史 | FEC 尾片还原、DATAGRAM 重组器并发上限、`FileOffer.credit` 2–64 三处行为修正；wire 仍 `400` |
+| `v1.2.3` | 当前 | 纯文档：规范/需求/测试基线统一锁到 `protocol.md`，新增 §12.6 文件协商消息字段，附录 C 去重；修正 tag 内版本标注；wire 仍 `400` |
 | wire `400` | 当前 | 1.x 线格式；1.x 不协商 |
 
 ## 发布前检查
@@ -33,7 +34,7 @@ cargo doc --no-deps
 - standalone 仓库只保留当前需要的 tag；历史 0.x tag 不迁入。
 - 产品通过 Git tag 依赖：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v1.2.2" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v1.2.3" }
   ```
 - 发布后由宿主刷新 `Cargo.lock`。
 
