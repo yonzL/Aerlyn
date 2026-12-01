@@ -1,0 +1,11 @@
+[package]
+name = "aerlyn-wire-compile-fail"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# 独立 workspace：这个 crate 只是编译失败样例的宿主，不属于主 workspace。
+[workspace]
+
+[dependencies]
+aerlyn-wire = { path = "../.." }
