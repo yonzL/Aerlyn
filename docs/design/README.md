@@ -33,4 +33,4 @@ Aerlyn Wire 的设计目标不是“把所有远程桌面功能塞进一个库�
 
 - [架构总览](../architecture/README.md)
 - [分层与传输边界](../architecture/layering.md)
-- [协议规范 1.2.0](../architecture/protocol.md)
+- [协议规范 1.2.2](../architecture/protocol.md)

@@ -3,7 +3,7 @@
 状态：**2026-11-19，0.4.0 开发线审计快照**。本文只记录已经可执行验证的项，以及仍然存在的缺口；它不把“设计过”当成“已实现”。T1–T22 全绿不等于冻结；P0 的 R1/R3/R4/R2 已按 LAN 主场景完成，WAN 实测仅作适用性参考。逐项判据与证据见
 [验收矩阵](acceptance-matrix.md)：当前 **22 绿 / 0 黄 / 0 红**。
 
-> **快照边界**：本文与 [验收矩阵](acceptance-matrix.md) 里的测试计数（146 / 206 / 276 / 308 等）与 `opsdesk-*`、`tools/*.sh`、`lan_probe`、`certs/` 证据都来自 0.4.0 开发线的多 crate 快照。standalone 拆分后这些 crate 与脚本不在本仓库，**相关命令已无法复现**；本文保留历史结论，不代表当前可运行状态。当前 standalone 基线见 [实现状态 §1](implementation-status.md#1-测试基线)。
+> **快照边界**：本文与 [验收矩阵](acceptance-matrix.md) 里的测试计数（146 / 206 / 276 / 308 等）与 `opsdesk-*`、`tools/*.sh`、`lan_probe`、`certs/` 证据都来自 0.4.0 开发线的多 crate 快照。standalone 拆分后这些 crate 与脚本不在本仓库，**相关命令已无法复现**；本文保留历史结论，不代表当前可运行状态。当前 standalone 基线见 [实现状态 §1.1](implementation-status.md#11-standalone-当前基线)。
 
 复现命令：
 
@@ -26,22 +26,23 @@ opsdesk-net:         8 lib + 1 sync_conn + 1 plane_conn + 1 tcp_session
 
 | 面 | 规范 | 实现 | 可执行证据 |
 |---|---|---|---|
-| 错误码 | docs/design/protocol-v4-archive.md §7.4：50/51/52 保留/53/54/55/60/61/62 | `aerlyn-wire::error::ErrorCode` | `published_error_codes_match_spec`、`published_v3_v4_codes_do_not_move` |
-| control 注册表 | docs/design/protocol-v4-archive.md §7.5：52 个结构化类型 | `ControlMessage` + `CONTROL_MESSAGE_TYPES` | `control_registry_matches_spec`、`full_control_registry_roundtrip`、`every_registered_control_has_a_receiving_side` |
-| 数据面 type | docs/design/protocol-v4-archive.md §7.7.1：20 个非 ch0 类型 | `plane::type_id` + `data`/`plane`/`message` 固定头 | `data_plane_registry_matches_spec` |
-| `FrameAck` | ch6 `type=1`，20 B 大端 | `FrameAck::LEN=20`、`encode/decode` | `frame_ack_binary_roundtrip` |
-| typed 解码 | §7.7.1 表 | `PlaneMessage::decode` 覆盖 20 个类型；`FileError` 为 8 B 头 + UTF-8 详情 | `decodes_every_registered_fixed_or_variable_payload`、`file_error_roundtrip_and_bounds` |
-| 视频协商 | docs/design/protocol-v4-archive.md §5/§7.5 | `select_codec` + `HostSession`/`ClientSession` | `full_negotiation_flow`、`raw_fallback_*`、`quic_session` |
-| 文件窗口 | docs/design/protocol-v4-archive.md §7.6 | `FileSendWindow`/`FileRecvWindow` + `FileSendCursor`/`FileRecvBuffer` | `transfer::tests`、`file_stream` 单测 |
-| 文件真实流 | docs/design/protocol-v4-archive.md §7.6 | `FileSendStream`/`FileRecvSink`，原始块/zstd/整文件 SHA-256 | `file_stream_roundtrip_over_host_session`、`zstd_*`、VM LAN 文件实测 |
-| 文件续传 | docs/design/protocol-v4-archive.md §7.6/§7.9 | `FileDigestIndex`、`FileBitmap`、`FileResumeHint`、`open_at`/`resume` | `resume_hint_drives_prefix_resume_over_host_session` |
-| 稀疏文件会话 | docs/design/protocol-v4-archive.md §7.6/§7.8 | `FileSparseSendStream`/`FileSparseRecvSink` + `send_file_stream_sparse`/`recv_file_chunks_sparse` | `sparse_file_stream_roundtrip_over_host_session` |
-| 恢复票 | docs/design/protocol-v4-archive.md §7.5 | `TicketStore`、`client_resume`/`server_resume` | `resume_with_ticket_store_*`、`resume_denied_falls_back_*` |
-| 常驻会话 | docs/design/protocol-v4-archive.md §7.8 | `HostSession`/`ClientSession` + `PlaneIo` | `full_plane` 15 个测试、`quic_session` |
-| QUIC 适配 | docs/design/protocol-v4-archive.md §7.10 | `opsdesk-net::sync_conn::QuicConnection`、`plane_conn::PlaneConnection` | `sync_conn` 1 个测试、`plane_conn` 2 个测试、VM LAN 单流/多流握手、Resume 与文件块 |
+| 错误码 | protocol.md §13：50/51/52 保留/53/54/55/60/61/62 | `aerlyn-wire::error::ErrorCode` | `protocol_spec_error_codes_match_code`、`reserved_error_code_52_stays_a_hole`、`published_v3_v4_codes_do_not_move` |
+| control 注册表 | protocol.md §12.1：55 个结构化类型 | `ControlMessage` + `CONTROL_MESSAGE_TYPES` | `protocol_spec_control_registry_matches_code`、`full_control_registry_roundtrip`、`every_registered_control_has_a_receiving_side` |
+| 数据面 type | protocol.md 附录 A：21 个非 ch0 类型（含 `CURSOR_STATE`） | `plane::type_id` + `data`/`plane`/`message` 固定头 | `data_plane_registry_matches_spec` |
+| 协商消息字段 | protocol.md §5.4（视频）、§12.6（文件） | `VideoConfig`/`VideoReady`/`FileOffer`/`FileGet`/`FileList`/`FileCancel` | `control_field_registry_matches_spec` |
+| `FrameAck` | protocol.md §11：ch6 `type=1`，20 B 大端 | `FrameAck::LEN=20`、`encode/decode` | `frame_ack_binary_roundtrip` |
+| typed 解码 | protocol.md 附录 A | `PlaneMessage::decode` 覆盖 20 个固定/变长载荷（`CURSOR_STATE` 由 `CursorState::decode` 单独处理）；`FileError` 为 8 B 头 + UTF-8 详情 | `decodes_every_registered_fixed_or_variable_payload`、`file_error_roundtrip_and_bounds` |
+| 视频协商 | protocol.md §5 | `select_codec` + `HostSession`/`ClientSession` | `full_negotiation_flow`、`raw_fallback_*`、`quic_session` |
+| 文件窗口 | protocol.md §8.2/§8.3 | `FileSendWindow`/`FileRecvWindow` + `FileSendCursor`/`FileRecvBuffer` | `transfer::tests`、`file_stream` 单测 |
+| 文件真实流 | protocol.md §8 | `FileSendStream`/`FileRecvSink`，原始块/zstd/整文件 SHA-256 | `file_stream_roundtrip_over_host_session`、`zstd_*`、VM LAN 文件实测 |
+| 文件续传 | protocol.md §8.4 | `FileDigestIndex`、`FileBitmap`、`FileResumeHint`、`open_at`/`resume` | `resume_hint_drives_prefix_resume_over_host_session` |
+| 稀疏文件会话 | protocol.md §8.4 | `FileSparseSendStream`/`FileSparseRecvSink` + `send_file_stream_sparse`/`recv_file_chunks_sparse` | `sparse_file_stream_roundtrip_over_host_session` |
+| 恢复票 | protocol.md §4 | `TicketStore`、`client_resume`/`server_resume` | `resume_with_ticket_store_*`、`resume_denied_falls_back_*` |
+| 常驻会话 | protocol.md §1.3/§3.5 | `HostSession`/`ClientSession` + `PlaneIo` | `full_plane` 15 个测试、`quic_session` |
+| QUIC 适配 | protocol.md §1.3 | `opsdesk-net::sync_conn::QuicConnection`、`plane_conn::PlaneConnection` | `sync_conn` 1 个测试、`plane_conn` 2 个测试、VM LAN 单流/多流握手、Resume 与文件块 |
 | QUIC TransportConfig（R1） | 历史 R1 设计记录 | `opsdesk-net::transport::TransportProfile` / `optimized_transport` | keep_alive 15s、idle 90s、stream 8 MiB、recv 32 MiB、send 16 MiB 已注入 endpoint；`idle_90s_keeps_connection_alive` 95.01s 通过；本地 500 MB 339.6 MB/s、输入 p95 0.198 ms、T4 2s 黑洞通过；Cubic/BBR 已本地 A/B，默认 Cubic；WAN 3.30 Mbps 仅参考 |
-| 五编码基线 | docs/design/protocol-v4-archive.md §5；opsDesk 历史基准 | `opsdesk-codec` 五编码映射 + `opsdesk-bench` | 1080p60 120 帧：H.264 87.1 / H.265 66.9 / VP8 85.9 / VP9 77.5 / AV1 73.2 编码 fps；解码 582–1188 fps；120/120 解码；编码 CPU 128–585% |
-| 实时视频链路 | docs/design/protocol-v4-archive.md §5；opsDesk 历史基准 | `apps/opsdesk-realtime`：gdigrab→libx264/h264_mf→`HostSession::send_video`→QUIC→ffmpeg 解码 | 软件 10s 1080p60：capture/encode 59.4 fps、decode 59.5 fps、Win32 窗口 present 59.2 fps、595/595 帧；硬件 `h264_mf`（AMDh264Encoder）最佳 capture/encode 59.0、decode 59.1、`SetDIBitsToDevice` 窗口 present 58.8 fps、591/591 帧，但重复运行 34.6 fps/0 帧；`--fps 30` 时 host 29.4 fps、client present 29.3 fps；五编码切换/交换链未接 |
+| 五编码基线 | protocol.md §5.3；opsDesk 历史基准 | `opsdesk-codec` 五编码映射 + `opsdesk-bench` | 1080p60 120 帧：H.264 87.1 / H.265 66.9 / VP8 85.9 / VP9 77.5 / AV1 73.2 编码 fps；解码 582–1188 fps；120/120 解码；编码 CPU 128–585% |
+| 实时视频链路 | protocol.md §5.3/§6；opsDesk 历史基准 | `apps/opsdesk-realtime`：gdigrab→libx264/h264_mf→`HostSession::send_video`→QUIC→ffmpeg 解码 | 软件 10s 1080p60：capture/encode 59.4 fps、decode 59.5 fps、Win32 窗口 present 59.2 fps、595/595 帧；硬件 `h264_mf`（AMDh264Encoder）最佳 capture/encode 59.0、decode 59.1、`SetDIBitsToDevice` 窗口 present 58.8 fps、591/591 帧，但重复运行 34.6 fps/0 帧；`--fps 30` 时 host 29.4 fps、client present 29.3 fps；五编码切换/交换链未接 |
 
 ## 2. 仍然存在的漂移或缺口
 
@@ -49,7 +50,7 @@ opsdesk-net:         8 lib + 1 sync_conn + 1 plane_conn + 1 tcp_session
 2. **QUIC 已提供两种模式**：`QuicConnection` 是一条 bidi 流承载 control + 六平面（兼容/回退）；`PlaneConnection` 开 8 条按 channel 路由的 bidi 流，`lan_probe` 默认使用多流（`--single-stream` 回退），并已在本地和 VM LAN 验证握手、Ping→Pong、Resume 与文件块；`concurrent_file_does_not_block_video_or_input` 以 100 轮 64 KiB 文件并发验证 video p95 增量 282 µs、input p95 506.4 µs。静态 QUIC 优先级已设（`[100,90,50,10,60,40,30,20]`），并有 `set_priority`/`set_priorities` 运行时调整；`open_extra`/`accept_extra` 已支持双方主动加流，替换 sender 前用 `reader_stops` 停旧 reader；`serve_multistream`/`connect_multistream` 为默认多流入口；按码率/拥塞自适应权重、跨端协商、同 channel 多流加权与常驻并发循环仍未做；VM LAN 多流握手/Resume/文件块已验证。
 3. **连接级自动重建已到“状态携带 + 优先 Resume”**：`opsdesk-net` 已有 `ReconnectPolicy`/`run_with_reconnect` 指数退避，`ClientSession::resume_state()`/`resume_or_connect_from_state()` 携带会话快照优先 Resume、拒绝后回退完整 Hello；`lan_probe client --reconnect 2 --drop-first` 已在本地验证首次连接关闭后第二次连接 `CLIENT_RESUME_ATTEMPT` → 服务端 `SERVER_RESUME_ATTEMPT` → 新 PONG。`opsdesk-client-core::watchdog` 已提供 `WatchdogPolicy`/`run_with_watchdog`/`reconnect_with_watchdog` 重试原语，`run_session_with_watchdog` 在收事件错误时自动重建；缺口是 connector/endpoint 生命周期仍由宿主管理。
 4. **T1–T22 已全绿（V4 等价口径）**：逐项矩阵见 `docs/architecture/acceptance-matrix.md`，当前 **22 绿 / 0 黄 / 0 红**；T1、T2、T3、T4、T5、T6、T7、T8、T9、T10、T11、T12、T13、T14、T15、T16、T17、T18、T19、T20、T21、T22 已绿：T5 已由 `expected_host_fp`（不匹配回 `Bye{11}`/`FingerprintMismatch`）、`untrusted_certificate_is_rejected`、`bad_signature_rejected` 和 `channel_hello_requires_session_token`（错误 token 回 `Rejected{13}`）覆盖；T6 通过 `FileOffer.extensions` 端到端携带 `Extensions` TLV 字节，未知 tag 跳过并计数；T3 已用本地多流完成 500 MB 上传（原始 2.112 s、zstd 1.051 s）与下载（2.133 s），SHA-256 均为 `a08a92258f621b55d08ad1e84c90c2ea6286fc6b6c9a4dfa7156afb16c190170`；T4 已用 `quic_survives_two_second_udp_blackout` 的 UDP 代理双向丢弃 2 s，Ping1/Pong1→Ping2/Pong2，QUIC 会话存活无需重连；T2 新增 `quic_tolerates_two_percent_loss_and_40ms_rtt`：每方向 2% 丢包、每包 20 ms 单向延迟，输入/控制 RTT 61 ms，30/30 个 1 KiB 协议视频帧 3 s 内到达；T8 用 `h264_amf -hw_encoding 1` 编码 3840×2160@30、2 s/60 帧，墙钟 0.521 s（约 115 fps），ffmpeg 解码 60 帧 0.230 s（约 260.9 fps），文件 5,292,536 B（约 21.2 Mbps）；T11 音频抖动缓冲/RED 有 200 ms 上界单测与本地 Opus 链路（p95 71 ms、dropped=0），T20 已用应用层 200 ms 抖动/125 丢帧 + RED 恢复 169 包 + `--av-sync`（p95 69 ms、A/V -10.5 ms、视频 60.6 fps、dropped=0）；T13 `HostSession::apply_video_config` 在运行时把 60→30 fps 按 pts 隔帧、`max_fps=0` 时暂停不发帧、恢复强制 KEY（`max_fps_pauses_and_resumes_with_keyframe`，frame_id 10/12/15）；T16 `switch_codec` 会话内 H264→H265，`StreamEnd{CODEC_SWITCH}` + 新 `StreamHello`/KEY，`frame_id` 连续，客户端观测切换 <300 ms；T17 注入 H264 `DecodeError` 后 host 先发 KEY、5 秒内 3 次切 H265、全失败 `Error{CodecUnsupported}` + `Bye`；T18 五编码 1080p60 软件基线均 ≥60 fps 编码、≥560 fps 解码，H.264 软件实时 59.2 fps、AMF 硬件实时 59.1 fps（复跑 59.1–59.3），`max_fps=30` 时实际 29.3–29.4 fps；T16 的五编码会话内切换另行跟踪；VM 交互控制台已跑通实时 host→宿主 client（377 帧/20.0 s、18.8 fps、窗口 present 18.9 fps），gdigrab error 5 只属于无桌面的 SSH 会话，不再是环境缺口。T19 已用 H264 High444、H265 RExt、VP9 Profile1、AV1 High 四份 4:4:4/无损 30 帧样本证明文字可读、码率 340–805 kbps ≤8 Mbps，并在 `negotiate` 单测覆盖四编码 profile/chroma/10-bit。T14 已用 `ViewerSet::switch_active` 在 4 viewer 中切换 active，新 active 300 帧全发、旧 active 降为后台 <100 帧、`plan()` 跟随新 active codec（调度器模拟）；T15 已用 `HostSession::notify_focus` 验证失焦降 10 fps、恢复 60 fps、`VideoAdjusted` 200 ms 内到达且帧数跟随；T1 已按 V4 等价口径转绿（V3 线退役，以实时 H.264 1080p60 与全平面会话证据替代）；T12 已用 `v2_accept` 覆盖 v2 JSON 握手/验签/Ping-Pong 控制面，v2 数据面未接；T10 已用 `TcpConnection` 4 B 长度分帧、rustls TCP 全握手、ALPN `aerlyn/4-tcp` 与 15 fps/4 Mbps/256 KiB profile 验证；T9 已用 4 条独立 QUIC 会话共享 8 Mbps/64 KiB 预算验证，每会话首帧到达且聚合发送被预算拒绝一部分；T21 的 4 viewer 公平调度模拟已通过，真实 4 条 QUIC 会话/共享编码器库级已测（D13），真实广播编排已由 BroadcastHost 覆盖；T22 已在协议层强制五编码失败后切 RAW，并验证 BGRA 脏矩形逐像素还原与 HUD 分支。T1–T22 全绿是验收输入，不是冻结结论；P0 的 R1/R3/R4/R2 已按 LAN 主场景完成，WAN 仅参考；历史审计快照的 P0/P1 已按协议库层面关闭，P2 按 OP-6 降级关闭，1.0.0 已于 2026-11-21 冻结（用户批准，tag `v1.0.0`）。
-5. **README 曾滞后**：曾写 79 unit + 5 flow + 1 loopback，与当时 146 tests 不一致；随后同步，当前为 276 tests，并在文档索引中增加本文与五编码基线入口。
+5. **README 曾滞后**：曾写 79 unit + 5 flow + 1 loopback，与当时 146 tests 不一致；随后同步，本文快照时点为 276 tests。当时在 opsdesk 仓库的文档索引里补了本文与五编码基线入口，那些索引未随 standalone 迁移。
 
 ## 3. 冻结门槛对照
 

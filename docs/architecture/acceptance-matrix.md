@@ -6,7 +6,7 @@
 > 状态：**绿 = 有可复现证据且满足判据；黄 = 只实现了一部分或只有局部证据；红 = 未实现/未测/不满足**。
 > 本表不允许把“设计”或“局部单测”当成达标；逐项证据与边界见 `docs/architecture/drift-audit.md`，条款级缺口与收敛路线见历史审计快照（未随 standalone 迁移）。
 >
-> **快照边界**：表中证据大量引用 `opsdesk-*` crate、`tools/*.sh`、`lan_probe` 与 `certs/`，它们在 standalone 拆分后不在本仓库，**这些命令已无法复现**。本表保留历史结论；当前 standalone 基线见 [实现状态 §1](implementation-status.md#1-测试基线)。
+> **快照边界**：表中证据大量引用 `opsdesk-*` crate、`tools/*.sh`、`lan_probe` 与 `certs/`，它们在 standalone 拆分后不在本仓库，**这些命令已无法复现**。本表保留历史结论；当前 standalone 基线见 [实现状态 §1.1](implementation-status.md#11-standalone-当前基线)。
 
 ## 1. 汇总
 

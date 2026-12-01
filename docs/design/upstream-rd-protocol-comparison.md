@@ -24,13 +24,20 @@ A 档里收益最高的三条，都是「Aerlyn 当前有已知缺口」的正�
 
 ## 1. 范围、快照与许可
 
-### 1.1 快照
+### 1.1 快照与可复核性
 
-| 项目 | 快照 | 协议定位 |
-|---|---|---|
-| Aerlyn Wire | 1.2.2（wire `400`） | 纯协议核心：线格式、状态机、窗口、纯算法；传输/编解码在宿主 |
-| CrossDesk | 本地快照 `D:\dev_ai\_upstream\crossdesk-mcp`（无 git 元数据，按文件内容对照） | C++ 产品：WSS 协商 + MiniRTC（WebRTC 派生）媒体；`libs/wire` 是跨端共享线契约 |
-| PiuLink | `main` 快照；`apps/stream-engine/upstream.json` 记录 `engineVersion=2026.516.143833-piulink.22`、`protocolVersion=2`、`releaseReady=false`，Sunshine 钉死 `v2026.516.143833`@`14ffa6f` | 游戏串流：GameStream（RTSP over TLS + RTP + 加密 ENet）+ 自有 Rust 重实现 + 自有 ICE/QUIC 打洞隧道 |
+| 项目 | 来源 | 快照标识 | 协议定位 |
+|---|---|---|---|
+| Aerlyn Wire | 本仓库 | 1.2.2（wire `400`） | 纯协议核心：线格式、状态机、窗口、纯算法；传输/编解码在宿主 |
+| CrossDesk | 本地归档 `D:\dev_ai\_upstream\crossdesk-mcp.zip` 解出的 `crossdesk-mcp/`；上游自述仓库 `https://github.com/kunkundi/crossdesk`（`README_ZH.md` 的 release/npm 徽章均指向它），媒体栈 `https://github.com/kunkundi/minirtc`（`.gitmodules`，本地为空目录） | **无 git 元数据**，按文件内容对照；归档时间 2026-11-26 | C++ 产品：WSS 协商 + MiniRTC（WebRTC 派生）媒体；`libs/wire` 是跨端共享线契约 |
+| PiuLink | `https://github.com/ATIpiu/PiuLink-Community` | `main` @ `ca8e198`（2026-11-30T15:36:50Z，2026-12-01 拉取）；`apps/stream-engine/upstream.json` 另记 `engineVersion=2026.516.143833-piulink.22`、`protocolVersion=2`、`releaseReady=false`，Sunshine 钉死 `v2026.516.143833` @ `14ffa6f` | 游戏串流：GameStream（RTSP over TLS + RTP + 加密 ENet）+ 自有 Rust 重实现 + 自有 ICE/QUIC 打洞隧道 |
+
+**复核约定**：
+
+1. 本文的 `path:line` 均相对上表快照的仓库根。行号会随上游提交漂移，复核时以文件内的**标识符**（常量名、函数名、章节标题）为准，不要只信行号。
+2. PiuLink 可精确复现：`git clone https://github.com/ATIpiu/PiuLink-Community && git checkout ca8e198`。
+3. CrossDesk 的快照**没有 commit 可锚定**：`README_ZH.md` 自述为 `kunkundi/crossdesk`，但本快照含 `apps/mcp`、`apps/cli` 与 `docs/deskhub.md`（自述仓库主线未声明这三个入口），无法断言等价 commit。复核本文引用的 CrossDesk 证据时，请对照这份最小文件集（共 13 个）：`docs/connection-architecture.md`、`docs/deskhub.md`、`README_ZH.md`、`.gitmodules`、`apps/desktop/src/network/lan/{lan_transport,lan_session_manager,lan_identity,lan_auth_limiter}.cpp`、`apps/desktop/src/gui/runtime/automation_runtime.cpp`、`apps/desktop/src/gui/features/input/remote_input_dispatcher.cpp`、`apps/desktop/src/gui/features/clipboard/clipboard_controller.cpp`、`apps/cli/agent.cpp`、`libs/wire/include/{preview_subscription,display_resolution,web_clipboard_protocol}.h`、`libs/controller/src/controller_requests.cpp`、`libs/controller/include/mobile_controller_protocol.h`。
+4. 两家上游都**没有运行过**：结论只来自源码结构与公开文档，不含任何实测数字；只来自上游文档（而非源码）的结论在正文给出文档路径，不当作实测事实。
 
 ### 1.2 许可边界
 
@@ -44,7 +51,7 @@ A 档里收益最高的三条，都是「Aerlyn 当前有已知缺口」的正�
 
 ### 1.3 方法
 
-1. 只读勘察：CrossDesk 的 `docs/connection-architecture.md`、`docs/deskhub.md`、`apps/desktop/src/network/lan/`、`libs/wire/`、`apps/desktop/src/gui/runtime/automation_runtime.cpp`、`apps/cli/agent.cpp`；PiuLink 的 `engines/rust/integration/wire/`、`engines/rust/src/`、`packages/direct-tunnel/`、`packages/client-core/`、`services/rendezvous/`、`apps/stream-engine/`、`docs/`。
+1. 只读勘察（**未运行任何上游程序**）：CrossDesk 的 `docs/connection-architecture.md`、`docs/deskhub.md`、`apps/desktop/src/network/lan/`、`libs/wire/`、`apps/desktop/src/gui/runtime/automation_runtime.cpp`、`apps/cli/agent.cpp`；PiuLink 的 `engines/rust/integration/wire/`、`engines/rust/src/`、`packages/direct-tunnel/`、`packages/client-core/`、`services/rendezvous/`、`apps/stream-engine/`、`docs/`。
 2. 每条结论带 `path:line`；文档说明与代码不一致时以代码为准并在 §6 标注。
 3. 只采纳「能写成验收条件」的条目；说不清门禁的想法一律进 B 档。
 
@@ -68,7 +75,7 @@ A 档里收益最高的三条，都是「Aerlyn 当前有已知缺口」的正�
 |---|---|---|---|
 | 控制编码 | JSON + `type` 字符串，55 项注册表，未知类型转上层 | JSON + `type` + `version` + `session_id` + 严格递增 `seq`（gap 即 `Fail(InvalidSignal)`） | 二进制控制消息（ENet，`0x55A0/0x55A1` 扩展）+ 命名管道行式 JSON |
 | 能力宣告 | `caps` u64 视频位 + 功能位（40–48）+ `caps_ext` TLV | `HostInfo` 12 个 `supports_*` 布尔 + `file_clipboard_version` | 扩展操作码 0=capabilities 返回位图（bitrate=1 / cursor=2 / content-adaptive=4） |
-| 请求/回执 | `req_id` 成对回显（`VideoConfig`/`VideoReady`、`PlanePriorities` ack） | `request_id` 跳过 0、`IsNewerThan` 用 int32 差值支持 32 位回绕（`preview_subscription.h:52-54`） | 控制消息 `operation`+`value` 双 u32，无独立回执；靠遥测确认 |
+| 请求/回执 | `req_id` 成对回显（`VideoConfig`/`VideoReady`、`PlanePriorities` ack） | `request_id` 跳过 0，`IsNewerThan` 用 int32 差值支持 32 位回绕（`preview_subscription.h:42-43`；请求 ID 语义见 `docs/deskhub.md` §协议与接口） | 控制消息 `operation`+`value` 双 u32，无独立回执；靠遥测确认 |
 | 非法输入策略 | 超限拒绝，未知 tag 跳过并计数 | **任一非法字段整条拒绝**（`PreviewSubscription::Parse` 返回 `{}`），不做部分应用 | 未统一：部分路径钳制（如码率 500–150000），部分丢弃 |
 | 常量定位 | `aerlyn-contract` 子 crate（无依赖，供非 Rust 绑定） | `libs/wire` 头文件 + `static_assert` 锁定长结构与枚举值 | 头文件常量 + 差分测试（对 5 个钉死接收端跑 44 928 个用例） |
 
@@ -168,6 +175,7 @@ A 档里收益最高的三条，都是「Aerlyn 当前有已知缺口」的正�
 - **问题**：Aerlyn 有 `FEATURE_RESOLUTION_PREF`（位 44）与 `display_key`，但没有任何「改分辨率/模式」的请求-回执消息；宿主要么自己造 JSON，要么改系统分辨率而不通知对端。
 - **上游做法**：CrossDesk 用 `DisplayResolutionChange{display_id, display_key, resolution, request_id, accepted}` 成对请求/回执，`SupportsDisplayResolution` 同时比对 `display_id`、`display_key` 与该模式是否在 `modes` 内（`display_resolution.h:34-79`），偏好按 `display_key` 持久化而非会话内位置（`:60-67`）。
 - **落点**：2.2 新增 `DisplayMode`（C→H：`req_id`、`display_key`、`width`、`height`、`fps`、`scale`）与 `DisplayModeResult`（H→C：`req_id`、`accepted`、`display_key`、实际生效四元组）；`display_key` 不匹配即拒绝（防热拔插改错屏）；请求与回执都必须回显同一 `req_id`。
+- **能力位归属**：复用 [协议规范 §5.1](../architecture/protocol.md) 已声明的 bit 41 `FEATURE_DISPLAY_MODES`（消息存在与模式切换）与 bit 44 `FEATURE_RESOLUTION_PREF`（按 `display_key` 持久化）；不得另造新位，也不能让 41/44 继续空转。若实现前确认需要新位，必须在同一次变更里同步 §5.1 的能力位表与 `aerlyn-contract` 常量。
 - **代价**：两条新控制消息 + 一个新门禁用例；旧端不认识即不发起。
 
 #### A6 侧效操作的幂等键与「结果未知」分类
@@ -205,7 +213,7 @@ A 档里收益最高的三条，都是「Aerlyn 当前有已知缺口」的正�
 
 - **问题**：`RequestKeyframe` 只能要一个完整 IDR。一个丢片就换一个全帧，在低带宽链路上代价过高。
 - **上游做法**：PiuLink 请求 `[last-32, last]` 的**参考帧作废区间**（24 B，两个 u64 LE），让编码器自行决定哪些帧还能救；只有显式 IDR 请求才发 IDR（`feedback.rs:121-150`）。
-- **落点**：2.3 新增 `RequestReference`（C→H：`display`、`first_frame_id`、`last_frame_id`），能力位 `FEATURE_REF_INVALIDATION`；host 可回 `Ok`（已作废）或 `Error{50}`（不支持该区间，需退回 IDR）。`RequestKeyframe` 保留为兜底。
+- **落点**：2.3 新增 `RequestReference`（C→H：`display`、`first_frame_id`、`last_frame_id`），能力位 `FEATURE_REF_INVALIDATION`；host 可回 `Ok`（已作废）或 `Error{2 UnsupportedCapability}`（不支持该区间，客户端退回 `RequestKeyframe`）。**不得为此预占新错误码**：50 已是 `CodecUnsupported`、52 是保留空洞且不得复用（`published_v3_v4_codes_do_not_move`）；若 2.3 实现时确认必须区分「区间不支持」与「能力位缺失」，才在 §13 追加新码并同步 `aerlyn-contract`。`RequestKeyframe` 保留为兜底。
 - **代价**：一条新控制消息 + 一个能力位；宿主需要把「作废区间」翻译成编码器能力（部分编码器只支持 RFI 或只支持 IDR）。
 
 #### A11 丢包预测先于超时
@@ -313,7 +321,7 @@ A 档里收益最高的三条，都是「Aerlyn 当前有已知缺口」的正�
 
 ## 9. 相关页面
 
-- [协议规范 1.2.0](../architecture/protocol.md)：线格式、状态机、常量、§6.5 FEC 受保护范围
+- [协议规范 1.2.2](../architecture/protocol.md)：线格式、状态机、常量、§6.5 FEC 受保护范围
 - [需求规格](../architecture/requirements.md)：AW-REQ-001…063 与验收命令
 - [分层与传输边界](../architecture/layering.md)：B3/B4/B5 这类适配器策略的归属
 - [2.0 路线图](2.0-roadmap.md)：本文 A 档的落点与门禁
