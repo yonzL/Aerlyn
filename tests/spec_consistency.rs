@@ -523,16 +523,7 @@ fn data_plane_registry_matches_spec() {
         .len(),
         10
     );
-    assert_eq!(
-        ClipAck {
-            seq: 0,
-            received_upto: 0,
-            credit: 0
-        }
-        .encode()
-        .len(),
-        10
-    );
+    assert_eq!(ClipAck::new(0, 0, 0).encode().len(), 10);
 }
 
 #[test]

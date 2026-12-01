@@ -23,6 +23,7 @@ pub trait Verifier {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ClientConfig {
     pub version: u16,
     pub public_key: Vec<u8>,
@@ -35,6 +36,7 @@ pub struct ClientConfig {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ServerConfig {
     pub version: u16,
     pub host_fp: Vec<u8>,
@@ -80,6 +82,34 @@ impl From<io::Error> for HandshakeError {
 
 /// 当前线格式的 ALPN 主版本；`aerlyn/4` / `aerlyn/4-tcp`。
 pub const ALPN_MAJOR: u16 = 4;
+
+impl Default for ClientConfig {
+    fn default() -> Self {
+        Self {
+            version: crate::PROTO_VERSION as u16,
+            public_key: Vec::new(),
+            caps: 0,
+            caps_required: 0,
+            codec_caps: Vec::new(),
+            actor_host: String::new(),
+            expected_host_fp: None,
+        }
+    }
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            version: crate::PROTO_VERSION as u16,
+            host_fp: Vec::new(),
+            nonce: Vec::new(),
+            caps: 0,
+            session_id: 0,
+            token: Vec::new(),
+            resume_ticket: None,
+        }
+    }
+}
 
 fn require_32(field: &'static str, bytes: &[u8]) -> Result<(), HandshakeError> {
     if bytes.len() == 32 {

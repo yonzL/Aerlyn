@@ -55,6 +55,7 @@ pub struct RequestKeyframe {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisplayInfo {
     pub id: u8,
     pub x: i32,
@@ -76,17 +77,20 @@ fn default_scale() -> u16 {
     100
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct DisplayList {
     pub displays: Vec<DisplayInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct DisplayChanged {
     pub displays: Vec<DisplayInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct InputConfig {
     pub req_id: u32,
     #[serde(default = "yes")]
@@ -99,7 +103,8 @@ pub struct InputConfig {
     pub touch: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct InputState {
     #[serde(default)]
     pub mods: u16,
@@ -109,7 +114,8 @@ pub struct InputState {
     pub release_all: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct InputStatus {
     pub seq: u32,
     pub code: u8,
@@ -118,6 +124,7 @@ pub struct InputStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FileOffer {
     pub task_id: u32,
     pub dir: String,
@@ -156,7 +163,8 @@ fn default_conflict() -> u8 {
     1
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct FileAccept {
     pub task_id: u32,
     #[serde(default)]
@@ -225,7 +233,8 @@ pub struct FileErrorInfo {
 }
 
 /// 客户端请求下载一个已存在文件；`offset` 为续传起点。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct FileGet {
     pub task_id: u32,
     pub dir: String,
@@ -239,6 +248,7 @@ pub const MAX_FILE_LIST_LIMIT: u32 = 2_000;
 
 /// 分页列出目录。`task_id` 由请求方生成，服务端在 `FileListing` 中原样回显。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FileList {
     pub task_id: u32,
     pub dir: String,
@@ -264,7 +274,8 @@ impl FileList {
 }
 
 /// 取消一个尚未完成的文件任务；服务端回 `Ok{req_id=task_id}`。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct FileCancel {
     pub task_id: u32,
     #[serde(default)]
@@ -345,7 +356,8 @@ impl ClipItem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct ClipOffer {
     pub seq: u32,
     /// 1 = client，2 = host。
@@ -372,7 +384,8 @@ impl ClipOffer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct ClipAccept {
     pub seq: u32,
     pub formats: Vec<u16>,
@@ -395,7 +408,8 @@ pub struct AudioStart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioStop {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct HostStats {
     pub max_fps: u16,
     pub actual_fps: u16,
@@ -409,13 +423,15 @@ pub struct HostStats {
     pub codec: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct Ping {
     pub seq: u32,
     pub ts_ms: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct Pong {
     pub seq: u32,
     pub ts_ms: u64,
@@ -512,7 +528,8 @@ pub struct Resume {
 }
 
 /// `Resume` 的答复；失败时客户端回完整 `Hello`。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct ResumeResult {
     pub ok: bool,
     #[serde(default)]
@@ -561,18 +578,21 @@ pub struct Saved {
 }
 
 /// Secure Attention Sequence（Ctrl+Alt+Del）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct SendCad {
     pub display: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct FileMkdir {
     pub req_id: u32,
     pub dir: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct FileDelete {
     pub req_id: u32,
     pub dir: String,
@@ -581,7 +601,8 @@ pub struct FileDelete {
     pub recycle: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct FileRename {
     pub req_id: u32,
     pub dir: String,
@@ -634,7 +655,8 @@ pub const MAX_PRIVACY_REASON: usize = 256;
 ///
 /// The host answers with `Ok` or `Error`; the wire type only carries the
 /// requested budget and geometry so a host can reject or downgrade it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct PreviewSubscription {
     pub req_id: u32,
     pub viewer_id: u64,
@@ -678,7 +700,8 @@ impl PreviewSubscription {
 /// `revision` is monotonic; newer revisions replace older ones. The client may
 /// dismiss its local overlay for one revision without echoing that choice back
 /// to the host (`local_unlock_revision`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct PrivacyState {
     pub revision: u64,
     pub state: u8,
@@ -705,6 +728,203 @@ impl PrivacyState {
             return Err("local unlock revision ahead of host revision");
         }
         Ok(())
+    }
+}
+
+/// 2.0.0：公开类型全部 `#[non_exhaustive]`，下游必须通过 `Default` 或构造器
+/// 建实例，新增字段与变体不再破坏源码兼容。
+impl Default for DisplayInfo {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+            scale: 100,
+            primary: false,
+            name: String::new(),
+            display_key: 0,
+        }
+    }
+}
+
+impl DisplayInfo {
+    pub fn new(id: u8, x: i32, y: i32, w: u32, h: u32) -> Self {
+        Self {
+            id,
+            x,
+            y,
+            w,
+            h,
+            ..Self::default()
+        }
+    }
+}
+
+impl Default for InputConfig {
+    fn default() -> Self {
+        Self {
+            req_id: 0,
+            enabled: true,
+            keyboard: true,
+            mouse: true,
+            touch: true,
+        }
+    }
+}
+
+impl InputConfig {
+    pub fn new(req_id: u32) -> Self {
+        Self {
+            req_id,
+            ..Self::default()
+        }
+    }
+}
+
+impl Default for FileOffer {
+    fn default() -> Self {
+        Self {
+            task_id: 0,
+            dir: String::new(),
+            name: String::new(),
+            size: 0,
+            sha256: Vec::new(),
+            block_size: default_block_size(),
+            credit: default_file_credit(),
+            block_sha_root: Vec::new(),
+            mtime_ms: 0,
+            conflict: default_conflict(),
+            compress: false,
+            resume: false,
+            extensions: Vec::new(),
+        }
+    }
+}
+
+impl FileOffer {
+    pub fn new(task_id: u32, dir: impl Into<String>, name: impl Into<String>, size: u64) -> Self {
+        Self {
+            task_id,
+            dir: dir.into(),
+            name: name.into(),
+            size,
+            ..Self::default()
+        }
+    }
+}
+
+impl FileAccept {
+    pub fn new(task_id: u32) -> Self {
+        Self {
+            task_id,
+            ..Self::default()
+        }
+    }
+}
+
+impl FileGet {
+    pub fn new(task_id: u32, dir: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            task_id,
+            dir: dir.into(),
+            name: name.into(),
+            offset: 0,
+        }
+    }
+}
+
+impl Default for FileList {
+    fn default() -> Self {
+        Self {
+            task_id: 0,
+            dir: String::new(),
+            offset: 0,
+            limit: default_file_list_limit(),
+            show_hidden: false,
+        }
+    }
+}
+
+impl FileList {
+    pub fn new(task_id: u32, dir: impl Into<String>) -> Self {
+        Self {
+            task_id,
+            dir: dir.into(),
+            ..Self::default()
+        }
+    }
+}
+
+impl FileCancel {
+    pub fn new(task_id: u32) -> Self {
+        Self {
+            task_id,
+            reason: String::new(),
+        }
+    }
+}
+
+impl ClipOffer {
+    pub fn new(seq: u32, owner: u8) -> Self {
+        Self {
+            seq,
+            owner,
+            items: Vec::new(),
+        }
+    }
+}
+
+impl Ping {
+    pub fn new(seq: u32, ts_ms: u64) -> Self {
+        Self { seq, ts_ms }
+    }
+}
+
+impl Pong {
+    pub fn new(seq: u32, ts_ms: u64, rtt_ms: u32) -> Self {
+        Self {
+            seq,
+            ts_ms,
+            rtt_ms,
+        }
+    }
+}
+
+impl FileMkdir {
+    pub fn new(req_id: u32, dir: impl Into<String>) -> Self {
+        Self {
+            req_id,
+            dir: dir.into(),
+        }
+    }
+}
+
+impl FileDelete {
+    pub fn new(req_id: u32, dir: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            req_id,
+            dir: dir.into(),
+            name: name.into(),
+            recycle: false,
+        }
+    }
+}
+
+impl FileRename {
+    pub fn new(
+        req_id: u32,
+        dir: impl Into<String>,
+        from: impl Into<String>,
+        to: impl Into<String>,
+    ) -> Self {
+        Self {
+            req_id,
+            dir: dir.into(),
+            from: from.into(),
+            to: to.into(),
+        }
     }
 }
 

@@ -22,6 +22,7 @@ use crate::ext::Extension;
 
 /// 握手 Hello（control JSON，ch0）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Hello {
     /// 单一版本号；冻结前不做版本协商。
     pub version: u16,
@@ -76,6 +77,7 @@ pub struct Auth {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Welcome {
     pub version: u16,
     pub caps: u64,
@@ -108,6 +110,7 @@ pub struct Bye {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct VideoConfig {
     pub req_id: u32,
     pub display: u8,
@@ -174,7 +177,8 @@ impl VideoConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct VideoReady {
     pub req_id: u32,
     pub display: u8,
@@ -197,7 +201,8 @@ impl VideoReady {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct CodecConfig {
     pub display: u8,
     pub codec: u8,
@@ -216,9 +221,10 @@ impl CodecConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AdjustReason {
+    #[default]
     Capability,
     Congestion,
     EncoderInit,
@@ -227,7 +233,8 @@ pub enum AdjustReason {
     QualityMode,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub struct VideoAdjusted {
     pub display: u8,
     pub max_fps: u16,
@@ -333,7 +340,11 @@ macro_rules! control_dispatch {
 }
 
 /// control 消息。未知类型保留原始 JSON，交给上层计数/忽略。
+///
+/// 2.0.0 起为 `#[non_exhaustive]`：下游 `match` 必须带通配分支，
+/// 新增 control 类型不再破坏源码兼容。
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ControlMessage {
     Hello(Hello),
     Challenge(Challenge),
@@ -479,6 +490,59 @@ fn tagged<T: Serialize>(name: &str, payload: &T) -> Result<String, MessageError>
         }
     }
     Ok(serde_json::to_string(&value)?)
+}
+
+// 2.0.0：公开类型全部 `#[non_exhaustive]`，下游用 `Default` 或构造器建实例。
+impl Default for Hello {
+    fn default() -> Self {
+        Self {
+            version: crate::PROTO_VERSION as u16,
+            public_key: Vec::new(),
+            caps: 0,
+            caps_required: 0,
+            codec_caps: Vec::new(),
+            caps_ext: Vec::new(),
+            actor_host: String::new(),
+            extensions: Vec::new(),
+        }
+    }
+}
+
+impl Hello {
+    pub fn new(version: u16, public_key: Vec<u8>, caps: u64) -> Self {
+        Self {
+            version,
+            public_key,
+            caps,
+            ..Self::default()
+        }
+    }
+}
+
+impl Default for Welcome {
+    fn default() -> Self {
+        Self {
+            version: crate::PROTO_VERSION as u16,
+            caps: 0,
+            session_id: 0,
+            token: Vec::new(),
+            host_fp: Vec::new(),
+            resume_ticket: None,
+            extensions: Vec::new(),
+        }
+    }
+}
+
+impl Welcome {
+    pub fn new(version: u16, caps: u64, session_id: u64, token: Vec<u8>) -> Self {
+        Self {
+            version,
+            caps,
+            session_id,
+            token,
+            ..Self::default()
+        }
+    }
 }
 
 #[cfg(test)]

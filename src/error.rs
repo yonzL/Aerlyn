@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[non_exhaustive]
 pub enum ErrorClass {
     RetryableTransport,
     Retryable,
@@ -25,6 +26,7 @@ impl ErrorClass {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
+#[non_exhaustive]
 pub enum ErrorCode {
     Unspecified = 0,
     UnsupportedVersion = 1,
@@ -178,6 +180,7 @@ impl ErrorCode {
 
 /// `Error`/`Bye` 的线上负载（`reason` 只进日志）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ErrorInfo {
     pub code: u16,
     pub class: u8,
@@ -195,6 +198,22 @@ impl ErrorInfo {
             need: 0,
             retry_after_ms: 0,
         }
+    }
+
+    /// 带建议重试间隔的错误；`NeedsUser` 类错误必须给出非零值。
+    pub fn with_retry_after(code: ErrorCode, retry_after_ms: u32) -> Self {
+        Self {
+            code: code.code(),
+            class: code.class().id(),
+            need: 0,
+            retry_after_ms,
+        }
+    }
+}
+
+impl Default for ErrorInfo {
+    fn default() -> Self {
+        Self::new(ErrorCode::Unspecified)
     }
 }
 

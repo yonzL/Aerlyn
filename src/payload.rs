@@ -202,12 +202,29 @@ impl FileChunkZstdPayload {
 
 /// ch7 `type=1`：10 B 头 + 剪贴板块。
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ClipData {
     pub header: ClipDataHeader,
     pub data: Vec<u8>,
 }
 
+impl Default for ClipData {
+    fn default() -> Self {
+        Self {
+            header: ClipDataHeader {
+                seq: 0,
+                format: 0,
+                offset: 0,
+            },
+            data: Vec::new(),
+        }
+    }
+}
+
 impl ClipData {
+    pub fn new(header: ClipDataHeader, data: Vec<u8>) -> Self {
+        Self { header, data }
+    }
     pub fn encode(&self) -> Result<Vec<u8>, PayloadError> {
         self.validate()?;
         let mut out =

@@ -21,13 +21,14 @@ fn full_negotiation_flow() {
     let client_caps = vec![cap(Codec::H264), cap(Codec::Av1), cap(Codec::Raw)];
     let host_caps = vec![cap(Codec::Av1), cap(Codec::H264), cap(Codec::Raw)];
 
-    let config = VideoConfig {
-        req_id: 1,
-        codec_pref: vec![Codec::Av1.id(), Codec::H264.id(), Codec::Raw.id()],
-        max_fps: 60,
-        max_kbps: 8_000,
-        quality_mode: 2,
-        ..VideoConfig::default()
+    let config = {
+        let mut config = VideoConfig::default();
+        config.req_id = 1;
+        config.codec_pref = vec![Codec::Av1.id(), Codec::H264.id(), Codec::Raw.id()];
+        config.max_fps = 60;
+        config.max_kbps = 8_000;
+        config.quality_mode = 2;
+        config
     };
     let wire = ControlMessage::VideoConfig(config.clone())
         .to_json()
@@ -47,31 +48,34 @@ fn full_negotiation_flow() {
     .unwrap();
     assert_eq!(selected.codec, Codec::Av1);
 
-    let ready = ControlMessage::VideoReady(VideoReady {
-        req_id: config.req_id,
-        display: config.display,
-        codec: selected.codec.id(),
-        profile: selected.profile_bit.trailing_zeros() as u8,
-        level: 13,
-        chroma: selected.chroma,
-        bit_depth: selected.bit_depth,
-        width: 1920,
-        height: 1080,
-        max_fps: selected.max_fps,
-        max_kbps: selected.max_kbps,
-        hw: selected.host_hw,
+    let ready = ControlMessage::VideoReady({
+        let mut ready = VideoReady::default();
+        ready.req_id = config.req_id;
+        ready.display = config.display;
+        ready.codec = selected.codec.id();
+        ready.profile = selected.profile_bit.trailing_zeros() as u8;
+        ready.level = 13;
+        ready.chroma = selected.chroma;
+        ready.bit_depth = selected.bit_depth;
+        ready.width = 1920;
+        ready.height = 1080;
+        ready.max_fps = selected.max_fps;
+        ready.max_kbps = selected.max_kbps;
+        ready.hw = selected.host_hw;
+        ready
     });
     let ready_wire = ready.to_json().unwrap();
     assert_eq!(ControlMessage::from_json(&ready_wire).unwrap(), ready);
 
-    let codec_config = CodecConfig {
-        display: 0,
-        codec: Codec::H264.id(),
-        profile: 2,
-        level: 51,
-        chroma: chroma::I420,
-        bit_depth: bit_depth::EIGHT,
-        extradata: h264_extradata(),
+    let codec_config = {
+        let mut codec_config = CodecConfig::default();
+        codec_config.codec = Codec::H264.id();
+        codec_config.profile = 2;
+        codec_config.level = 51;
+        codec_config.chroma = chroma::I420;
+        codec_config.bit_depth = bit_depth::EIGHT;
+        codec_config.extradata = h264_extradata();
+        codec_config
     };
     assert_eq!(
         validate_extradata(Codec::H264, &codec_config.extradata),

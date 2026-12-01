@@ -492,6 +492,7 @@ impl ClipDataHeader {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ClipAck {
     pub seq: u32,
     pub received_upto: u32,
@@ -499,6 +500,14 @@ pub struct ClipAck {
 }
 
 impl ClipAck {
+    pub fn new(seq: u32, received_upto: u32, credit: u16) -> Self {
+        Self {
+            seq,
+            received_upto,
+            credit,
+        }
+    }
+
     pub fn encode(&self) -> [u8; 10] {
         let mut out = [0u8; 10];
         out[0..4].copy_from_slice(&self.seq.to_be_bytes());

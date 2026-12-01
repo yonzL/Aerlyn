@@ -158,14 +158,14 @@ fn six_planes_roundtrip_over_memory_connection() {
     assert_eq!(FileChunkZstdPayload::decode(&frame.payload).unwrap(), zstd);
 
     // 4) 剪贴板：数据块与 ack。
-    let clip = ClipData {
-        header: ClipDataHeader {
+    let clip = ClipData::new(
+        ClipDataHeader {
             seq: 5,
             format: 1,
             offset: 0,
         },
-        data: b"clipboard".to_vec(),
-    };
+        b"clipboard".to_vec(),
+    );
     aerlyn_wire::channel::write_frame(
         &mut host,
         CH_CLIPBOARD,
@@ -177,11 +177,7 @@ fn six_planes_roundtrip_over_memory_connection() {
     let frame = aerlyn_wire::channel::read_frame(&mut client).unwrap();
     assert_eq!(ClipData::decode(&frame.payload).unwrap(), clip);
 
-    let clip_ack = ClipAck {
-        seq: 5,
-        received_upto: 9,
-        credit: 4,
-    };
+    let clip_ack = ClipAck::new(5, 9, 4);
     aerlyn_wire::channel::write_frame(
         &mut client,
         CH_CLIPBOARD,
