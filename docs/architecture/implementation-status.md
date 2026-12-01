@@ -1,6 +1,9 @@
 ---
+id: aerlyn-wire-implementation-status
 type: implementation-status
+title: Aerlyn Wire 协议库实现状态（1.0.0 冻结快照 + 当前基线）
 status: active
+references: [aerlyn-wire-protocol]
 date: 2026-11-17
 version: 1.0.0
 related:
@@ -11,6 +14,10 @@ related:
 ---
 
 # Aerlyn Wire 协议库实现状态（1.0.0 已冻结）
+
+> **本文同时承担两件相互独立的事**：§1–§4 是 1.0.0 冻结时的历史记录，§1.1 是**当前** standalone 测试基线。引用基线时请指 §1.1，不要引 §1 的数字。
+>
+> **全文快照边界（自 §2 起）**：本文引用的 `opsdesk-*` crate、`tools/*.sh`、`lan_probe`、`certs/` 与具体测试计数都属 1.0.0 冻结时的多 crate 快照，standalone 拆分后**已无法在本仓库复现**。这些描述保留历史结论，不代表当前可运行状态。
 
 > **1.0.0 已冻结（2026-11-21 用户批准）**（tag `v1.0.0`）：线格式、消息、字段和默认值自此不再改；后续改动走 2.0.0。
 > 0.1.0/0.2.0/0.3.0 对应 V1/V2/V3，均为未发布 dev 线；0.5.0 不承担向前兼容。
@@ -65,11 +72,11 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 | `tests/contract_sync.rs` | 1 |
 | `tests/golden_bytes.rs` | 5 |
 | `tests/plane_loopback.rs` | 1 |
-| `tests/spec_consistency.rs` | 7 |
+| `tests/spec_consistency.rs` | 9 |
 | `tests/v4_flow.rs` | 5 |
-| **合计** | **212 passed / 0 failed / 0 ignored** |
+| **合计** | **214 passed / 0 failed / 0 ignored** |
 
-数字随 `cargo test` 变化，本表只作为 1.2.2 发布时的快照；其它文档不得复述具体数字，需要时引用本节。
+数字随 `cargo test` 变化，本表是**当前**基线而非某个 tag 的定版：`v1.2.2`（`d8c4327`）发布时为 212 passed（`spec_consistency` 7 条），此后测试只增不减。其它文档不得复述具体数字，需要时引用本节。
 
 ## 2. 已实现
 

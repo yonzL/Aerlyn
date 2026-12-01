@@ -19,13 +19,15 @@ cargo test --test spec_consistency --offline
 cargo fmt --check
 ```
 
-协议一致性测试通过 `include_str!` 读取冻结档案与审计快照：
+协议一致性测试通过 `include_str!` 读取**唯一权威规范**与四份审计/需求快照：
 
-- `docs/design/protocol-v4-archive.md`（SPEC 基线）
+- `docs/architecture/protocol.md`（wire 线格式/状态机/常量；`SPEC` 基线）
 - `docs/architecture/acceptance-matrix.md`
 - `docs/architecture/implementation-status.md`
 - `docs/architecture/drift-audit.md`
 - `docs/architecture/requirements.md`
+
+`docs/design/protocol-v4-archive.md` 是 1.0 前的历史档案（已 `deprecated`），**不再被任何断言读取**；新增约束请写进 `protocol.md`，否则没有测试信号。
 
 移动/重命名这些文档时，必须同步 `tests/spec_consistency.rs` 的路径，否则编译失败。
 

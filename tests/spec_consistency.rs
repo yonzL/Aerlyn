@@ -1,4 +1,8 @@
-//! 0.4 线格式的规格一致性检查。
+//! 线格式的规格一致性检查。
+//!
+//! 可执行校验一律钉在**唯一权威** `docs/architecture/protocol.md` 上；
+//! `docs/design/protocol-v4-archive.md` 是 1.0 前的历史档案（已 `deprecated`），
+//! 不再被任何断言读取。
 //!
 //! 这里只锁定“名称/编号存在且不漂移”，不替代人工评审字段语义。
 
@@ -12,57 +16,60 @@ use aerlyn_wire::media::MEDIA_HEADER_LEN;
 use aerlyn_wire::message::{FrameAck, CONTROL_MESSAGE_TYPES};
 use aerlyn_wire::payload::FileErrorPayload;
 use aerlyn_wire::plane::{
-    AudioFmt, CursorReset, CursorShapeHeader, FileChunkZstd, FileEnd, FileResumeHint, NetReport,
-    SliceNack, StreamEnd, StreamHello,
+    type_id, AudioFmt, CursorReset, CursorShapeHeader, FileChunkZstd, FileEnd, FileResumeHint,
+    NetReport, SliceNack, StreamEnd, StreamHello,
 };
 use aerlyn_wire::{MAX_EXTENSIONS, MAX_EXT_BYTES};
 
-const SPEC: &str = include_str!("../docs/design/protocol-v4-archive.md");
+const SPEC: &str = include_str!("../docs/architecture/protocol.md");
 const ACCEPTANCE_MATRIX: &str = include_str!("../docs/architecture/acceptance-matrix.md");
 const STATUS_DOC: &str = include_str!("../docs/architecture/implementation-status.md");
 const DRIFT_DOC: &str = include_str!("../docs/architecture/drift-audit.md");
 const REQUIREMENTS_DOC: &str = include_str!("../docs/architecture/requirements.md");
 
-fn control_registry() -> &'static str {
-    let start = SPEC
-        .find("### 7.5 control 消息注册表")
-        .expect("docs/design/protocol-v4-archive.md 缺少 §7.5 control 注册表");
-    let rest = &SPEC[start..];
-    let end = rest.find("\n---").expect("§7.5 缺少结束分隔线");
-    &rest[..end]
+/// 取 `start` 之后、`end` 之前的片段。两端都必须存在，
+/// 缺哪段就在 panic 里指名，避免悄悄降低断言强度。
+fn spec_section(start: &str, end: &str) -> &'static str {
+    let head = SPEC
+        .find(start)
+        .unwrap_or_else(|| panic!("docs/architecture/protocol.md 缺少 `{start}`"));
+    let rest = &SPEC[head..];
+    let tail = rest
+        .find(end)
+        .unwrap_or_else(|| panic!("docs/architecture/protocol.md 中 `{start}` 之后缺少 `{end}`"));
+    &rest[..tail]
 }
 
-fn extension_section() -> &'static str {
-    let start = SPEC
-        .find("#### 7.7.2 TLV 扩展容器")
-        .expect("docs/design/protocol-v4-archive.md 缺少 §7.7.2 TLV 扩展容器");
-    let rest = &SPEC[start..];
-    let end = rest
-        .find("### 7.8 常驻会话编排")
-        .expect("§7.7.2 缺少 §7.8 结束边界");
-    &rest[..end]
+fn error_code_section() -> &'static str {
+    spec_section("## 13. 错误码", "## 14. 超时预算")
 }
 
 fn data_plane_registry() -> &'static str {
-    let start = SPEC
-        .find("#### 7.7.1 二进制 type 注册表")
-        .expect("docs/design/protocol-v4-archive.md 缺少 §7.7.1 二进制 type 注册表");
-    let rest = &SPEC[start..];
-    let end = rest
-        .find("### 7.8 常驻会话编排")
-        .expect("§7.7.1 缺少 §7.8 结束边界");
-    &rest[..end]
+    spec_section("## 附录 A 平面 `type` 注册表", "## 附录 B")
 }
 
-fn control_field_section() -> &'static str {
-    let start = SPEC
-        .find("#### 7.5.1 关键 control JSON 字段")
-        .expect("docs/design/protocol-v4-archive.md 缺少 §7.5.1 关键 control JSON 字段");
-    let rest = &SPEC[start..];
-    let end = rest
-        .find("恢复票不是独立消息")
-        .expect("§7.5.1 缺少结束边界");
-    &rest[..end]
+fn extension_section() -> &'static str {
+    spec_section("### 3.4 扩展块", "### 3.5 子通道握手")
+}
+
+/// `VideoConfig` / `VideoReady` 的字段表在 §5.4。
+fn video_field_section() -> &'static str {
+    spec_section("### 5.4 相关消息", "## 6. 媒体平面")
+}
+
+/// `FileOffer` / `FileGet` / `FileList` / `FileCancel` 的字段表在 §12.6。
+fn file_field_section() -> &'static str {
+    spec_section("### 12.6 文件协商消息字段", "## 13. 错误码")
+}
+
+/// 取 `| `Name` | …` 这一行：字段校验必须落在本消息自己的行内。
+/// `offset`/`dir`/`task_id` 这类名字在多行重复，整节搜索会让删掉某行的字段仍然变绿。
+fn message_row<'a>(section: &'a str, name: &str) -> &'a str {
+    let needle = format!("| `{name}`");
+    section
+        .lines()
+        .find(|line| line.trim_start().starts_with(&needle))
+        .unwrap_or_else(|| panic!("protocol.md 缺少 `{name}` 的字段表行"))
 }
 
 fn struct_block<'a>(src: &'a str, name: &str) -> &'a str {
@@ -78,12 +85,24 @@ fn struct_block<'a>(src: &'a str, name: &str) -> &'a str {
 const CONTROL_SRC: &str = include_str!("../src/control.rs");
 const MESSAGE_SRC: &str = include_str!("../src/message.rs");
 
+/// 一条字段表登记：（消息名、字段表所在章节、文档片段、结构体源码、字段列表）。
+type FieldRegistryEntry = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+);
+
 #[test]
 fn control_field_registry_matches_spec() {
-    let section = control_field_section();
-    let expected: &[(&str, &str, &[&str])] = &[
+    let video = video_field_section();
+    let file = file_field_section();
+    let expected: &[FieldRegistryEntry] = &[
         (
             "VideoConfig",
+            "protocol.md §5.4",
+            video,
             MESSAGE_SRC,
             &[
                 "req_id",
@@ -102,6 +121,8 @@ fn control_field_registry_matches_spec() {
         ),
         (
             "VideoReady",
+            "protocol.md §5.4",
+            video,
             MESSAGE_SRC,
             &[
                 "req_id",
@@ -120,6 +141,8 @@ fn control_field_registry_matches_spec() {
         ),
         (
             "FileOffer",
+            "protocol.md §12.6",
+            file,
             CONTROL_SRC,
             &[
                 "task_id",
@@ -128,6 +151,7 @@ fn control_field_registry_matches_spec() {
                 "size",
                 "sha256",
                 "block_size",
+                "credit",
                 "block_sha_root",
                 "mtime_ms",
                 "conflict",
@@ -138,28 +162,35 @@ fn control_field_registry_matches_spec() {
         ),
         (
             "FileGet",
+            "protocol.md §12.6",
+            file,
             CONTROL_SRC,
             &["task_id", "dir", "name", "offset"],
         ),
         (
             "FileList",
+            "protocol.md §12.6",
+            file,
             CONTROL_SRC,
             &["task_id", "dir", "offset", "limit", "show_hidden"],
         ),
-        ("FileCancel", CONTROL_SRC, &["task_id", "reason"]),
+        (
+            "FileCancel",
+            "protocol.md §12.6",
+            file,
+            CONTROL_SRC,
+            &["task_id", "reason"],
+        ),
     ];
 
-    for (name, src, fields) in expected {
+    for (name, where_, section, src, fields) in expected {
         let block = struct_block(src, name);
-        assert!(
-            section.contains(&format!("`{name}`")),
-            "docs/design/protocol-v4-archive.md §7.5.1 未登记 {name}"
-        );
+        let row = message_row(section, name);
         for field in *fields {
-            assert!(
-                section.contains(&format!("`{field}`")),
-                "docs/design/protocol-v4-archive.md §7.5.1 的 {name} 缺少字段 {field}"
-            );
+            // 字段在文档里有两种写法：§5.4 的 `name: 类型` 与 §12.6 的 `name`。
+            // 两者都要求反引号紧贴字段名，所以 `display_id:` 不会误命中 `display`。
+            let ok = row.contains(&format!("`{field}`")) || row.contains(&format!("`{field}:"));
+            assert!(ok, "{where_} 的 {name} 行缺少字段 {field}");
             assert!(
                 block.contains(&format!("pub {field}:")),
                 "{name} 结构体缺少字段 {field}"
@@ -168,46 +199,102 @@ fn control_field_registry_matches_spec() {
     }
 }
 
+/// 从 §12.6 的一行解析出（必填字段集、可省略字段集）。
+fn file_row_columns(name: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let row = message_row(file_field_section(), name);
+    let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+    assert_eq!(
+        cells.len(),
+        5,
+        "§12.6 的 `{name}` 行必须是三列（消息 / 必填字段 / 可省略字段）"
+    );
+    (cell_fields(cells[2]), cell_fields(cells[3]))
+}
+
+/// 把一格里的 `` `a`（缺省）、`b`（缺省） `` 拆成字段名；括号里的缺省值不参与比较。
+fn cell_fields(cell: &str) -> BTreeSet<String> {
+    cell.split('、')
+        .filter_map(|item| {
+            let start = item.find('`')? + 1;
+            let rest = &item[start..];
+            let end = rest.find('`')?;
+            Some(rest[..end].to_string())
+        })
+        .collect()
+}
+
+/// 结构体里带 `#[serde(default…)]` 的字段名。
+fn serde_default_fields(block: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut pending = false;
+    for line in block.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("#[serde(") {
+            pending = trimmed.contains("default");
+            continue;
+        }
+        if trimmed.starts_with("#[") {
+            pending = false;
+            continue;
+        }
+        if trimmed.starts_with("///") || trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("pub ") {
+            if let Some((field, _)) = rest.split_once(':') {
+                if pending {
+                    out.insert(field.trim().to_string());
+                }
+            }
+            pending = false;
+        }
+    }
+    out
+}
+
+/// §12.6 的「必填 / 可省略」两列必须与 `src/control.rs` 的 serde 属性逐字段对应：
+/// 把两列对调（`size` 变可选、`credit` 变必填）必须失败。
 #[test]
-fn control_registry_matches_spec() {
-    let section = control_registry();
-    let mut seen = BTreeSet::new();
-    for name in CONTROL_MESSAGE_TYPES {
-        assert!(seen.insert(*name), "CONTROL_MESSAGE_TYPES 重复登记 {name}");
+fn file_message_required_and_optional_match_code() {
+    for name in ["FileOffer", "FileGet", "FileList", "FileCancel"] {
+        let (required, optional) = file_row_columns(name);
         assert!(
-            section.contains(&format!("`{name}`")),
-            "docs/design/protocol-v4-archive.md §7.5 未登记 control 类型 {name}"
+            required.is_disjoint(&optional),
+            "§12.6 的 `{name}` 行有字段同时出现在必填与可省略两列"
+        );
+
+        let block = struct_block(CONTROL_SRC, name);
+        let declared: BTreeSet<String> = block
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("pub "))
+            .filter_map(|rest| {
+                rest.split_once(':')
+                    .map(|(field, _)| field.trim().to_string())
+            })
+            .collect();
+        let defaults = serde_default_fields(block);
+
+        assert_eq!(
+            optional, defaults,
+            "§12.6 的 `{name}` 可省略列必须等于结构体里带 `#[serde(default…)]` 的字段"
+        );
+        let expected_required: BTreeSet<String> = declared.difference(&defaults).cloned().collect();
+        assert_eq!(
+            required, expected_required,
+            "§12.6 的 `{name}` 必填列必须等于结构体里不带 `#[serde(default…)]` 的字段"
         );
     }
 }
 
 #[test]
-fn published_error_codes_match_spec() {
-    let section_start = SPEC
-        .find("### 7.4 错误码")
-        .expect("docs/design/protocol-v4-archive.md 缺少 §7.4 错误码");
-    let section = &SPEC[section_start..];
-    let end = section.find("\n---").expect("§7.4 缺少结束分隔线");
-    let section = &section[..end];
-
-    let expected = [
-        (50, "CodecUnsupported", ErrorCode::CodecUnsupported),
-        (51, "VideoStalled", ErrorCode::VideoStalled),
-        (53, "EncoderInitFailed", ErrorCode::EncoderInitFailed),
-        (54, "DecoderError", ErrorCode::DecoderError),
-        (55, "CodecFallback", ErrorCode::CodecFallback),
-        (60, "InjectFailed", ErrorCode::InjectFailed),
-        (61, "NoDesktop", ErrorCode::NoDesktop),
-        (62, "UipiBlocked", ErrorCode::UipiBlocked),
-    ];
-    for (code, name, variant) in expected {
-        assert_eq!(variant.code(), code, "{name} 代码漂移");
-        assert!(
-            section.contains(&format!("| {code} | `{name}`")),
-            "docs/design/protocol-v4-archive.md §7.4 未登记错误码 {code} {name}"
-        );
-    }
-    assert!(section.contains("| 52 | — | — | 保留"));
+fn reserved_error_code_52_stays_a_hole() {
+    // 全表校验由 `protocol_spec_error_codes_match_code` 对比 `ErrorCode::ALL` 完成；
+    // 这里只锁“52 永不复用”这一条不可回退的历史约定。
+    let section = error_code_section();
+    assert!(
+        section.contains("| 52 | （保留，不得复用）"),
+        "protocol.md §13 的 52 必须标为保留且不得复用"
+    );
     assert!(ErrorCode::from_code(52).is_none(), "52 必须保持保留空洞");
 }
 
@@ -279,45 +366,116 @@ fn acceptance_matrix_counts_match_docs() {
     );
 }
 
+/// 直接从 `protocol.md` 附录 A 的表格解析：(行数, 解析出的三元组集合)。
+/// 解析失败或数量不等就 panic，不允许静默跳行。
+fn parse_plane_rows(section: &'static str) -> (usize, BTreeSet<(u8, u16, &'static str)>) {
+    let mut rows = 0usize;
+    let mut entries = BTreeSet::new();
+    for line in section.lines() {
+        let trimmed = line.trim_start();
+        let Some(rest) = trimmed.strip_prefix("| ch") else {
+            continue;
+        };
+        let channel: u8 = rest
+            .split_whitespace()
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("附录 A 的通道号非法: {line}"));
+        let cells: Vec<&str> = trimmed.split('|').map(str::trim).collect();
+        let ids: Vec<&str> = cells[2].split('/').map(str::trim).collect();
+        let names: Vec<&str> = cells[3].split('/').map(str::trim).collect();
+        assert_eq!(
+            ids.len(),
+            names.len(),
+            "附录 A 的 `{line}` 行 type 与名称数量不等"
+        );
+        rows += 1;
+        for (id, name) in ids.iter().zip(names.iter()) {
+            let type_id: u16 = id
+                .parse()
+                .unwrap_or_else(|_| panic!("附录 A 的 type 非法: {id}"));
+            assert!(
+                entries.insert((channel, type_id, name.trim_matches('`'))),
+                "附录 A 重复登记 channel={channel} type={type_id}"
+            );
+        }
+    }
+    (rows, entries)
+}
+
 #[test]
 fn data_plane_registry_matches_spec() {
     let section = data_plane_registry();
-    let expected = [
-        (1, 1, "InputBatch", "变长"),
-        (2, 0, "StreamHello", "14 B"),
-        (2, 1, "VideoFrame", "36 B"),
-        (2, 2, "StreamEnd", "1 B"),
-        (3, 1, "FileChunk", "8 B"),
-        (3, 2, "FileAck", "10 B"),
-        (3, 3, "FileEnd", "32 B"),
-        (3, 4, "FileError", "8 B + UTF-8"),
-        (3, 5, "FileChunkZstd", "12 B"),
-        (3, 6, "FileResumeHint", "12 B"),
-        (4, 1, "CursorShape", "15 B"),
-        (4, 2, "CursorReset", "2 B"),
-        (4, 3, "CursorPos", "15 B"),
-        (5, 1, "AudioFmt", "7 B"),
-        (5, 2, "AudioFrame", "12 B"),
-        (6, 1, "FrameAck", "20 B"),
-        (6, 2, "NetReport", "18 B"),
-        (6, 3, "SliceNack", "12 B + 8n（n≤16）"),
-        (7, 1, "ClipData", "10 B"),
-        (7, 2, "ClipAck", "10 B"),
-    ];
-    let mut pairs = BTreeSet::new();
-    let mut names = BTreeSet::new();
-    for (channel, type_id, name, header) in expected {
+    let (rows, documented) = parse_plane_rows(section);
+
+    // 期望的 (通道, type id) 直接来自公共常量 `plane::type_id::*`：
+    // 附录 A 与代码任一侧改号都会在这里失败，不再有第三份手写副本。
+    let expected: BTreeSet<(u8, u16)> = [
+        (1, type_id::input::INPUT_BATCH),
+        (2, type_id::video::STREAM_HELLO),
+        (2, type_id::video::VIDEO_FRAME),
+        (2, type_id::video::STREAM_END),
+        (3, type_id::file::FILE_CHUNK),
+        (3, type_id::file::FILE_ACK),
+        (3, type_id::file::FILE_END),
+        (3, type_id::file::FILE_ERROR),
+        (3, type_id::file::FILE_CHUNK_ZSTD),
+        (3, type_id::file::FILE_RESUME_HINT),
+        (4, type_id::cursor::CURSOR_SHAPE),
+        (4, type_id::cursor::CURSOR_RESET),
+        (4, type_id::cursor::CURSOR_POS),
+        (4, type_id::cursor::CURSOR_STATE),
+        (5, type_id::audio::AUDIO_FMT),
+        (5, type_id::audio::AUDIO_FRAME),
+        (6, type_id::feedback::FRAME_ACK),
+        (6, type_id::feedback::NET_REPORT),
+        (6, type_id::feedback::SLICE_NACK),
+        (7, type_id::clipboard::CLIP_DATA),
+        (7, type_id::clipboard::CLIP_ACK),
+    ]
+    .into_iter()
+    .collect();
+
+    let documented_ids: BTreeSet<(u8, u16)> = documented
+        .iter()
+        .map(|(channel, id, _)| (*channel, *id))
+        .collect();
+    assert_eq!(
+        documented_ids, expected,
+        "protocol.md 附录 A 与 plane::type_id 常量漂移"
+    );
+
+    // 名称列没有对应的代码常量，只锁形态与唯一性（parse 已保证每行 id 与名称数量相等）。
+    let names: BTreeSet<&str> = documented.iter().map(|(_, _, name)| *name).collect();
+    assert_eq!(names.len(), documented.len(), "附录 A 的名称必须唯一");
+    for name in &names {
+        let well_formed = !name.is_empty()
+            && !name.starts_with('_')
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_');
         assert!(
-            pairs.insert((channel, type_id)),
-            "data plane 重复登记 channel={channel} type={type_id}"
-        );
-        assert!(names.insert(name), "data plane 重复登记名称 {name}");
-        let row = format!("| {channel} | {type_id} | `{name}` | {header} |");
-        assert!(
-            section.contains(&row),
-            "docs/design/protocol-v4-archive.md §7.7.1 缺少行 {row}"
+            well_formed,
+            "附录 A 的名称 `{name}` 必须是大写 wire 常量名（如 `FILE_ACK`）"
         );
     }
+
+    let channels: BTreeSet<u8> = documented.iter().map(|(channel, _, _)| *channel).collect();
+    assert_eq!(
+        channels,
+        (1..=7).collect::<BTreeSet<u8>>(),
+        "附录 A 必须为 ch1–ch7 各一行（ch0 是 control，不进平面注册表）"
+    );
+    assert_eq!(
+        rows,
+        channels.len(),
+        "附录 A 的行数必须等于通道数：每通道一行"
+    );
+    assert_eq!(
+        documented.len(),
+        21,
+        "附录 A 应恰好 21 个平面 type（含 CURSOR_STATE）；新增 type 必须同步这里与线格式常量"
+    );
 
     assert_eq!(StreamHello::LEN, 14);
     assert_eq!(MEDIA_HEADER_LEN, 36);
@@ -382,9 +540,31 @@ fn extension_container_matches_spec() {
     let section = extension_section();
     assert_eq!(MAX_EXTENSIONS, 64);
     assert_eq!(MAX_EXT_BYTES, 4096);
-    assert!(section.contains("最多 64 项"), "§7.7.2 缺扩展项数上限");
-    assert!(section.contains("4096 B"), "§7.7.2 缺扩展总长上限");
-    assert!(section.contains("Extensions"), "§7.7.2 缺容器名");
+    assert!(
+        section.contains("count ≤ 64"),
+        "protocol.md §3.4 缺扩展项数上限"
+    );
+    assert!(
+        section.contains("≤ 4096 B"),
+        "protocol.md §3.4 缺扩展总长上限"
+    );
+    assert!(
+        section.contains("tag") && section.contains("value"),
+        "protocol.md §3.4 缺 TLV 布局"
+    );
+    // §3.4 是 TLV 字节容器的唯一定义处；附录 C 只做引用，不得另写一套。
+    // 只查 “§3.4” 不够：附录里再写一遍上限也能通过，所以同时禁止复述。
+    let appendix_c = spec_section("## 附录 C 握手扩展 TLV", "## 附录 D");
+    assert!(
+        appendix_c.contains("§3.4"),
+        "protocol.md 附录 C 必须引用 §3.4，不得重复定义"
+    );
+    for restated in ["count ≤", "4096 B", "u16 count", "tag: u16"] {
+        assert!(
+            !appendix_c.contains(restated),
+            "protocol.md 附录 C 复述了 §3.4 的 `{restated}`；两处会各自漂移，请删掉附录的副本"
+        );
+    }
 }
 
 #[test]
@@ -431,6 +611,9 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         "AW-REQ-052",
         "AW-REQ-053",
         "AW-REQ-054",
+        "AW-REQ-055",
+        "AW-REQ-056",
+        "AW-REQ-057",
         "AW-REQ-060",
         "AW-REQ-061",
         "AW-REQ-062",
@@ -451,8 +634,15 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         found, expected,
         "docs/architecture/requirements.md 的需求 ID 集合漂移"
     );
+    // 控制类型数量由注册表长度推出，不得写死：新增 control 类型时这里先失败，
+    // 再同步 docs/architecture/requirements.md，而不是把文档冻在某个旧数字上。
+    let control_count = format!("{} 个已结构化类型", CONTROL_MESSAGE_TYPES.len());
+    assert!(
+        REQUIREMENTS_DOC.contains(&control_count),
+        "docs/architecture/requirements.md 缺少关键常量 {control_count}（CONTROL_MESSAGE_TYPES.len() = {}）",
+        CONTROL_MESSAGE_TYPES.len()
+    );
     for needle in [
-        "55 个已结构化类型",
         "Auth→Welcome 3 s",
         "clock_skew_ppm",
         "36 B",
@@ -472,4 +662,65 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
             "docs/architecture/requirements.md 缺少关键常量 {needle}"
         );
     }
+}
+
+/// `protocol.md` §12.1 的名单与数量必须随 `CONTROL_MESSAGE_TYPES` 一起变：
+/// 否则新增一个 control 类型时，改规范不会有任何测试信号。
+#[test]
+fn protocol_spec_control_registry_matches_code() {
+    let start = SPEC
+        .find("### 12.1 编码")
+        .expect("docs/architecture/protocol.md 缺少 §12.1 编码");
+    let rest = &SPEC[start..];
+    let open = rest.find("```").expect("§12.1 缺少名单代码块开始") + 3;
+    let close = rest[open..].find("```").expect("§12.1 缺少名单代码块结束") + open;
+    let mut from_doc: Vec<&str> = rest[open..close].split_whitespace().collect();
+    let mut from_code: Vec<&str> = CONTROL_MESSAGE_TYPES.to_vec();
+    from_doc.sort_unstable();
+    from_code.sort_unstable();
+    assert_eq!(
+        from_doc, from_code,
+        "protocol.md §12.1 名单与 CONTROL_MESSAGE_TYPES 漂移"
+    );
+    assert!(
+        rest[..open].contains(&format!("注册表共 {} 项", from_code.len())),
+        "protocol.md §12.1 的数量声明必须是 {} 项",
+        from_code.len()
+    );
+}
+
+#[test]
+fn protocol_spec_error_codes_match_code() {
+    let start = SPEC
+        .find("## 13. 错误码")
+        .expect("docs/architecture/protocol.md 缺少 §13 错误码");
+    let rest = &SPEC[start..];
+    let end = rest.find("\n## 14.").expect("§13 缺少 §14 边界");
+    let section = &rest[..end];
+
+    let mut documented = BTreeSet::new();
+    for line in section.lines() {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() < 5 {
+            continue;
+        }
+        let Ok(code) = cells[1].parse::<u16>() else {
+            continue;
+        };
+        if code == 52 {
+            assert!(cells[2].contains("保留"), "§13 的 52 必须标为保留");
+            continue;
+        }
+        documented.insert((code, cells[2].trim_matches('`').to_owned()));
+    }
+
+    let expected: BTreeSet<(u16, String)> = ErrorCode::ALL
+        .iter()
+        .map(|code| (code.code(), code.name().to_owned()))
+        .collect();
+    assert_eq!(
+        documented, expected,
+        "protocol.md §13 错误码表与 ErrorCode::ALL 漂移"
+    );
+    assert!(ErrorCode::from_code(52).is_none(), "52 必须保持保留空洞");
 }

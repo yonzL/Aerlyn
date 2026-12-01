@@ -1,17 +1,17 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 1.2.0（wire 400）
+title: Aerlyn Wire 协议规范 1.2.2（wire 400）
 status: active
-version: 1.2.0
+version: 1.2.2
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 1.2.0
+# Aerlyn Wire 协议规范 1.2.2
 
-Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 1.2.0 的完整线格式与状态机规范。
+Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 1.2.2 的完整线格式与状态机规范。
 
 **只有本文的数值与布局是规范性的。** 常量名指向 `src/` 中的定义处，便于逐条核对。
 
@@ -706,6 +706,21 @@ VideoStop Welcome
 
 `FileList`（C→H，`dir` + `limit`）→ `FileListing`（H→C，条目数组 + 是否还有更多）。条目含名字、类型、大小、修改时间。`FileGet` 用于请求一个文件的内容下载：host 先回 `FileMeta`，随后按 `offset` 发送 `FILE_CHUNK`；条目元数据浏览应使用 `FileList`。`FileList` 分页由客户端按 `limit` 自行循环，协议不提供游标。
 
+### 12.6 文件协商消息字段
+
+`VideoConfig` / `VideoReady` 的字段以 §5.4 为准；下表四条文件协商消息的 JSON 字段以本节为准。
+
+带 `#[serde(default…)]` 的字段可以省略并取「可省略（缺省）」列的值；**其余字段必填**，缺失就是 JSON 解析错误（`MessageError::Json`），接收方不得静默补值。这条与 §12.3 的必填约束一致，本条不为任何消息开例外。
+
+| 消息 | 必填字段 | 可省略字段（缺省） |
+|---|---|---|
+| `FileOffer` | `task_id`、`dir`、`name`、`size` | `sha256`（空）、`block_size`（1 MiB）、`credit`（8）、`block_sha_root`（空）、`mtime_ms`（0）、`conflict`（1）、`compress`（false）、`resume`（false）、`extensions`（空） |
+| `FileGet` | `task_id`、`dir`、`name` | `offset`（0） |
+| `FileList` | `task_id`、`dir` | `offset`（0）、`limit`（500）、`show_hidden`（false） |
+| `FileCancel` | `task_id` | `reason`（空） |
+
+`FileOffer.credit` 与 `block_size` 的取值约束见 §12.3；`extensions` 是 §3.4 的 TLV 字节容器（`Extensions::encode` 的输出），未知 tag 由接收端跳过并计数。
+
 ---
 
 ## 13. 错误码
@@ -714,40 +729,40 @@ VideoStop Welcome
 
 | code | 名称 | 类别 |
 |---|---|---|
-| 0 | Unspecified | Fatal |
-| 1 | UnsupportedVersion | NeedsUser |
-| 2 | UnsupportedCapability | NeedsUser |
-| 3 | Unauthorized | NeedsUser |
-| 4 | PolicyDenied | NeedsUser |
-| 5 | Busy | Fatal |
-| 6 | SessionGone | RetryableTransport |
-| 7 | Timeout | Fatal |
-| 8 | ProtocolError | Fatal |
-| 9 | ShuttingDown | RetryableTransport |
-| 10 | UnknownKey | NeedsUser |
-| 11 | HostFingerprintMismatch | Fatal |
-| 12 | SignatureInvalid | Fatal |
-| 13 | TokenInvalid | Fatal |
-| 20 | SessionTakenOver | Fatal |
-| 21 | ResumeExpired | RetryableTransport |
-| 30 | FileTooLarge | Fatal |
-| 31 | DiskFull | NeedsUser |
-| 32 | FileLocked | Fatal |
-| 33 | PathInvalid | Fatal |
-| 34 | ShaMismatch | NeedsUser |
-| 35 | ResumeMetaMismatch | Fatal |
-| 50 | CodecUnsupported | NeedsUser |
-| 51 | VideoStalled | Fatal |
+| 0 | `Unspecified` | Fatal |
+| 1 | `UnsupportedVersion` | NeedsUser |
+| 2 | `UnsupportedCapability` | NeedsUser |
+| 3 | `Unauthorized` | NeedsUser |
+| 4 | `PolicyDenied` | NeedsUser |
+| 5 | `Busy` | Fatal |
+| 6 | `SessionGone` | RetryableTransport |
+| 7 | `Timeout` | Fatal |
+| 8 | `ProtocolError` | Fatal |
+| 9 | `ShuttingDown` | RetryableTransport |
+| 10 | `UnknownKey` | NeedsUser |
+| 11 | `HostFingerprintMismatch` | Fatal |
+| 12 | `SignatureInvalid` | Fatal |
+| 13 | `TokenInvalid` | Fatal |
+| 20 | `SessionTakenOver` | Fatal |
+| 21 | `ResumeExpired` | RetryableTransport |
+| 30 | `FileTooLarge` | Fatal |
+| 31 | `DiskFull` | NeedsUser |
+| 32 | `FileLocked` | Fatal |
+| 33 | `PathInvalid` | Fatal |
+| 34 | `ShaMismatch` | NeedsUser |
+| 35 | `ResumeMetaMismatch` | Fatal |
+| 50 | `CodecUnsupported` | NeedsUser |
+| 51 | `VideoStalled` | Fatal |
 | 52 | （保留，不得复用） | — |
-| 53 | EncoderInitFailed | Fatal |
-| 54 | DecoderError | Fatal |
-| 55 | CodecFallback | RetryableTransport |
-| 60 | InjectFailed | Fatal |
-| 61 | NoDesktop | Fatal |
-| 62 | UipiBlocked | NeedsUser |
-| 70 | ClipboardTooLarge | NeedsUser |
-| 71 | ClipboardBusy | Fatal |
-| 80 | AudioUnsupported | NeedsUser |
+| 53 | `EncoderInitFailed` | Fatal |
+| 54 | `DecoderError` | Fatal |
+| 55 | `CodecFallback` | RetryableTransport |
+| 60 | `InjectFailed` | Fatal |
+| 61 | `NoDesktop` | Fatal |
+| 62 | `UipiBlocked` | NeedsUser |
+| 70 | `ClipboardTooLarge` | NeedsUser |
+| 71 | `ClipboardBusy` | Fatal |
+| 80 | `AudioUnsupported` | NeedsUser |
 
 类别 id：`0 = RetryableTransport`（可原地重连/续传）、`1 = Retryable`、`2 = NeedsUser`（需要用户介入，如换版本、补权限）、`3 = Fatal`。
 
@@ -814,7 +829,7 @@ VideoStop Welcome
 
 ## 附录 C 握手扩展 TLV
 
-布局同 §3.4 的 TLV 字节容器（`u16 count` + 重复的 `tag: u16 | len: u16 | value[len]`），全部大端。上限 `count ≤ 64`、总长 `≤ 4096 B`。已知 tag 见 3.4；**已知** tag 重复、`len` 超出剩余字节、尾随残余字节均为协议错误。未知 tag 跳过并计数，其值不保留（重复的未知 tag 也按跳过计数处理，不报错）。
+容器布局、`count` 与总长的上限、以及 `EXT_*` 已知 tag 的**唯一权威是 §3.4**，本附录不复述。已知 tag 重复、`len` 超出剩余字节、尾随残余字节均为协议错误；未知 tag 跳过并计数，其值不保留（重复的未知 tag 也按跳过计数处理，不报错）。
 
 ## 附录 D 编解码器私有数据
 

@@ -97,7 +97,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 |---|---|---|---|
 | AW-REQ-020 | `ControlMessage` 有 55 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
 | AW-REQ-021 | JSON 使用 `type` 字段分派；`to_json` 生成同一 tag；未知类型原样回写。 | `message.rs` | `full_control_registry_roundtrip` |
-| AW-REQ-022 | control 类型表、`type_name`、分派由同一张表生成；新增类型不得只改一处。 | `control_dispatch!` | `control_registry_matches_spec` |
+| AW-REQ-022 | control 类型表、`type_name`、分派由同一张表生成；新增类型不得只改一处。 | `control_dispatch!` | `protocol_spec_control_registry_matches_code`、`full_control_registry_roundtrip` |
 | AW-REQ-023 | 状态机必须按方向表拒绝错误方向；`Unknown` 在状态机中静默忽略，不得 panic。 | `src/machine.rs`、`direction_allowed` | `machine` 方向/Unknown 测试 |
 
 ### 3.4 编码协商与视频
@@ -140,10 +140,18 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 
 | ID | 需求 | 代码证据 | 验收 |
 |---|---|---|---|
-| AW-REQ-060 | 错误码只增不改；码段 0–29 通用/会话、30–49 文件、50–69 视频/输入、70–89 剪贴板/音频；52 保留。 | `src/error.rs` | `published_error_codes_match_spec` |
+| AW-REQ-060 | 错误码只增不改；码段 0–29 通用/会话、30–49 文件、50–69 视频/输入、70–89 剪贴板/音频；52 保留。 | `src/error.rs` | `protocol_spec_error_codes_match_code`、`reserved_error_code_52_stays_a_hole` |
 | AW-REQ-061 | 错误必须带 class/need/retry_after_ms 语义；可由 `ErrorInfo` 平铺为 `Error` control 消息。 | `ErrorInfo`、`ErrorReply` | error reply 往返 |
 | AW-REQ-062 | 协议层不替代 TLS；签名只证明持有 `public_key`，host 指纹可选固定；未鉴权消息有 128 KiB 上限。 | handshake、128 KiB 读限 | 签名/证书/上限测试 |
 | AW-REQ-063 | 未知扩展 tag 跳过并计数；已知 tag 重复/超限/TLV 尾随拒绝。 | `Extensions` | TLV 测试 |
+
+### 3.8 能力位与扩展状态
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-055 | 功能位与 `version` 独立：`FEATURE_PRIVACY=1<<40` 到 `FEATURE_SEMANTIC_CURSOR=1<<49` 由 `caps` 声明；未知位必须原样保留，不得因存在未知位而拒绝会话；未协商的位不得发送对应消息。`display_key` 是跨会话稳定的 64 位显示器身份，`0` 表示未知，不随 `id`/分辨率/坐标变化。 | `src/caps.rs`、`src/capabilities.rs`、`src/control.rs` | 功能位往返、未知位保留测试；`display_key` 稳定用例 |
+| AW-REQ-056 | `PrivacyState` 是主机权威、单调 `revision`：`revision` 不严格递增的状态必须丢弃且不产生副作用（包括不推进 `local_unlock_revision`）；`local_unlock` 只推进客户端本地的 `local_unlock_revision`，不回传主机；`reason` ≤256 B。 | `src/privacy.rs::PrivacyTracker`、`src/control.rs::PrivacyState::validate` | `PrivacyTracker` 冲突/回退测试 |
+| AW-REQ-057 | `PreviewSubscription` 按 `viewer_id` 逐 peer 保留最新请求：同一 `viewer_id` 覆盖而不新增，最多 64 个，超出时必须返回 `Protocol` 错误而不是淘汰已有订阅；`max_fps` 1–240、`max_kbps` 1–1 000 000、宽高 1–8192、`quality` 0–3，越界拒绝整条。 | `src/machine.rs`（64 上限）、`src/control.rs::PreviewSubscription::validate` | `host_keeps_latest_preview_subscription_per_viewer`、范围校验测试 |
 
 ## 4. 非目标
 

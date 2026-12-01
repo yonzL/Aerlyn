@@ -1,6 +1,6 @@
 //! 编码注册与协商。
 //!
-//! 规则来自 `docs/design/protocol-v4-archive.md`：
+//! 规则来自 `docs/architecture/protocol.md` §5：
 //! - 五种性能编码 + RAW 兜底；
 //! - 客户端给有序偏好，host 取第一个双方都支持且满足约束的编码；
 //! - profile/level/chroma/位深/分辨率/fps/码率全部协商；

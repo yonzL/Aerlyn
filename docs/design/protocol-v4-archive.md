@@ -11,6 +11,8 @@ tags: [protocol, quic, codec, av1, hevc, vp9, h264, vp8]
 ---
 
 > **规范正文见 [`../architecture/protocol.md`](../architecture/protocol.md)。** 本文是 1.0.0 冻结前的设计与决策档案：保留设计过程、上游对比、决策登记与逐轮实测旁注，**不作为线格式权威**。线格式、状态机、常量与不变量一律以 `../architecture/protocol.md` 为准。
+>
+> 本文 §7.5/§7.5.1/§7.7.1/§7.7.2 的表格**已不再被任何测试读取**（`tests/spec_consistency.rs` 的 `include_str!` 只读 `../architecture/protocol.md`）；改写本文表格不会触发任何断言，也不会改变实现。当前权威表的测试是 `protocol_spec_control_registry_matches_code` / `protocol_spec_error_codes_match_code`，它们直接读 `../architecture/protocol.md`。两者不一致时以 `protocol.md` 与代码为准。
 
 # Aerlyn Wire 协议 1.0.0（设计档案）
 
@@ -424,6 +426,8 @@ client VideoConfig{codec_pref=[AV1,H265,VP9,H264,VP8], ...}
 
 这是 0.5 线的完整 control 注册表；`crates/aerlyn-wire/src/message.rs` 的 `CONTROL_MESSAGE_TYPES` 与本节由 `spec_consistency` 测试锁定。冻结后只增不改。
 
+> 1.2.x 起本节已不再被任何断言读取（`SPEC` 已改读 `../architecture/protocol.md`），保留原文仅作历史记录；见文首横幅。
+
 | type | 方向 | caps | 答复 / 说明 |
 |---|---|---|---|
 | `Hello` / `Auth` / `Resume` / `ChannelHello` | C→H | — | `Challenge` / `Welcome` / `ResumeResult` / `ChannelWelcome` |
@@ -467,6 +471,8 @@ FileCancel { task_id u32, reason String = "" }
 
 以下字段是 0.5 线 JSON 的稳定名称；`spec_consistency::control_field_registry_matches_spec`
 同时检查本表与 Rust 结构体字段，防止 `w/h` 与 `width/height` 一类漂移。
+
+> 1.2.x 起该断言改读 `../architecture/protocol.md` §5.4 / §12.6，不再读本表；见文首横幅。
 
 | type | JSON 字段 |
 |---|---|
