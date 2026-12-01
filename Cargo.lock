@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "aerlyn-contract"
-version = "1.2.3"
+version = "2.0.0"
 
 [[package]]
 name = "aerlyn-wire"
-version = "1.2.3"
+version = "2.0.0"
 dependencies = [
  "aerlyn-contract",
  "serde",

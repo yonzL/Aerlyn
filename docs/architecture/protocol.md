@@ -1,17 +1,17 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 1.2.3（wire 400）
+title: Aerlyn Wire 协议规范 2.0.0（wire 400）
 status: active
-version: 1.2.3
+version: 2.0.0
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 1.2.3
+# Aerlyn Wire 协议规范 2.0.0
 
-Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 1.2.3 的完整线格式与状态机规范。
+Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.0.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，线格式与 1.2.3 逐字节相同。
 
 **只有本文的数值与布局是规范性的。** 常量名指向 `src/` 中的定义处，便于逐条核对。
 
@@ -299,6 +299,21 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 其余位由实现按产品策略分配并在同一字段协商；**未知位必须原样保留**，不得因存在未知位而拒绝会话。旧端忽略未实现的功能位，新端只打开已实现的功能位；功能位不得用来替代协议版本判断。
 
 `DisplayInfo.display_key` 是跨会话稳定的 64 位显示器身份，`0` 表示未知；它不随 `id`/分辨率/坐标变化而改变。旧端缺省按 `0` 处理。
+
+#### 位分配纪律（2.0.0 起为规范条款）
+
+新增任何一个 `caps` 位都必须**同批**改四处，否则 `tests/contract_sync.rs` 或 `tests/spec_consistency.rs` 失败：
+
+1. 本节的能力位表（位号 + 常量名 + 含义）；
+2. `src/caps.rs` 的常量与 `FeatureCaps::ALL` / `VideoCaps::ALL`；
+3. `aerlyn-contract` 的具名常量与 `FEATURE_BITS` / `VIDEO_BITS` 登记表；
+4. `tests/contract_sync.rs` 的引擎侧常量表。
+
+三条硬规则：
+
+- **永不复用位号**：即使某个功能废弃，其位号也不得重新分配，只标为废弃；
+- **每位一行**：没有本节表行、没有 contract 常量、没有 sync 断言的位不算已分配；
+- **区段归位**：40–49 是 1.2.x 已分配的功能位；50–52 预留给 2.5 的传输硬门（`FEATURE_DATAGRAM` / `FEATURE_MTU1100` / `FEATURE_SINGLE_STREAM`，规划中，见 [2.0 路线图](../design/2.0-roadmap.md) §9）；53 起按交付顺序分配，新位不得插进已用区段的空隙。
 
 ### 5.2 编解码能力描述
 
