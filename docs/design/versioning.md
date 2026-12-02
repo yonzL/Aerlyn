@@ -6,11 +6,13 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 
 | 项目 | 值 |
 |---|---|
-| crate 版本 | `2.0.0` |
+| crate 版本 | `2.1.0` |
 | wire `proto_version` | `400` |
 | ALPN | `aerlyn/4` / `aerlyn/4-tcp` |
 | 冻结基线 | `v1.0.0` |
-| 当前协议标签 | 未打 tag（`v2.0.0` 待发布） |
+| 当前协议标签 | 未打 tag（`v2.1.0` 待发布） |
+
+2.1.0 加会话权限：`SessionRole`（owner/controller/viewer）、`PermissionSet` 六位、`PermissionChanged`（H→C，revision 严格递增）、host 入口强制与执行点复核、恢复后权限快照（`ResumeResult.permission_revision`）、控制权转移审计，以及错误码 `14 TooManyAttempts`。wire 仍 `400`，只新增一条 control 消息与一个错误码。
 
 2.0.0 只改 **Rust API 形状**：按 [2.0 路线图](2.0-roadmap.md) §4.2 的 A 清单给公开类型加 `#[non_exhaustive]`、补 `Default`/构造器、全量同步 `aerlyn-contract`、加手写 compile-fail harness。wire 仍 `400`，消息 ID、字段号与固定头逐字节不变；迁移方法见 [1.x → 2.0.0 迁移指南](api-migration-2.0.md)。
 
@@ -31,7 +33,7 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 ## 库版本与 wire 版本的关系
 
 ```text
-库版本 2.0.0  ──  package / API / 文档
+库版本 2.1.0  ──  package / API / 文档
 wire 400      ──  线格式 / 消息 ID / 字段
 ```
 
@@ -42,7 +44,7 @@ wire 400      ──  线格式 / 消息 ID / 字段
 - standalone 仓库：`git@github.com:yonzL/Aerlyn.git`。
 - 产品通过 Git tag 依赖，不通过本地路径：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.0.0" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.1.0" }
   ```
 - 发布新 tag 后，宿主更新依赖并刷新 `Cargo.lock`。
 - `v1.0.0` 是冻结基线，不重写历史；`2.0.0` 是当前协议版本（tag 待发布）。

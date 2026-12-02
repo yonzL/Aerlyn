@@ -10,7 +10,8 @@
 | `v1.2.1` | 历史 | Clippy 清零；文档路径修正；无 wire/API 语义变化 |
 | `v1.2.2` | 历史 | FEC 尾片还原、DATAGRAM 重组器并发上限、`FileOffer.credit` 2–64 三处行为修正；wire 仍 `400` |
 | `v1.2.3` | 历史 | 纯文档：规范/需求/测试基线统一锁到 `protocol.md`，新增 §12.6 文件协商消息字段，附录 C 去重；修正 tag 内版本标注；wire 仍 `400` |
-| `2.0.0` | 当前 | API 可演进性：A 清单公开类型全部 `#[non_exhaustive]`，补 `Default`/构造器，`aerlyn-contract` 全量登记，手写 compile-fail harness；wire 仍 `400`，线格式零变化 |
+| `2.0.0` | 历史 | API 可演进性：A 清单公开类型全部 `#[non_exhaustive]`，补 `Default`/构造器，`aerlyn-contract` 全量登记，手写 compile-fail harness；wire 仍 `400`，线格式零变化 |
+| `2.1.0` | 当前 | 会话权限：`SessionRole`/`PermissionSet`/`PermissionChanged`、host 入口强制与执行点复核、恢复权限快照、控制权审计、错误码 14 `TooManyAttempts`；wire 仍 `400` |
 | wire `400` | 当前 | 1.x 线格式；1.x 不协商 |
 
 ## 发布前检查
@@ -35,7 +36,7 @@ cargo doc --no-deps
 - standalone 仓库只保留当前需要的 tag；历史 0.x tag 不迁入。
 - 产品通过 Git tag 依赖：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.0.0" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.1.0" }
   ```
 - 发布后由宿主刷新 `Cargo.lock`。
 

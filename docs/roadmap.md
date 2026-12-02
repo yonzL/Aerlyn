@@ -1,6 +1,6 @@
 # Roadmap
 
-当前版本：**2.0.0**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
+当前版本：**2.1.0**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
 
 ## 已完成
 
@@ -11,6 +11,7 @@
 - 1.2.2：FEC 不再还原帧尾短分片；DATAGRAM 重组器并发帧上限 8；`FileOffer.credit` 收敛到 2–64；wire 仍 `400`。
 - 1.2.3：纯文档：规范/需求/测试基线统一锁到 `protocol.md`，新增 §12.6 文件协商消息字段；wire 仍 `400`。
 - 2.0.0：API 可演进性：A 清单公开类型全部 `#[non_exhaustive]` + `Default`/构造器；`aerlyn-contract` 能力位与固定长度全量登记；手写 compile-fail harness；wire 仍 `400`。
+- 2.1.0：会话权限：`SessionRole`/`PermissionSet`/`PermissionChanged`；host 入口强制 + 执行点复核；恢复后权限快照；控制权转移审计；错误码 14 `TooManyAttempts`；wire 仍 `400`。
 
 ## 维护中
 
@@ -20,7 +21,7 @@
 
 ## 规划中（未实现）
 
-- 2.1–2.6 路线：会话权限、输入/显示/剪贴板、媒体与多 viewer、媒体编码与恢复、韧性/可观测、一致性与冻结；详见 [2.0 路线图](design/2.0-roadmap.md)。2.0 仍定位为远程看/控，不含执行面。其中部分交付来自上游对照结论，见 [上游协议对比与 2.x 吸收清单](design/upstream-rd-protocol-comparison.md)。
+- 2.2–2.6 路线：输入/显示/剪贴板、媒体与多 viewer、媒体编码与恢复、韧性/可观测、一致性与冻结；详见 [2.0 路线图](design/2.0-roadmap.md)。2.0 仍定位为远程看/控，不含执行面。其中部分交付来自上游对照结论，见 [上游协议对比与 2.x 吸收清单](design/upstream-rd-protocol-comparison.md)。
 - standalone 内的 client/host 示例；当前边界是只发布 wire。
 - 编解码器、文件系统、压缩、SHA-256 的产品级实现；这些属于宿主。
 

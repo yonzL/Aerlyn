@@ -1,17 +1,17 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.0.0（wire 400）
+title: Aerlyn Wire 协议规范 2.1.0（wire 400）
 status: active
-version: 2.0.0
+version: 2.1.0
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.0.0
+# Aerlyn Wire 协议规范 2.1.0
 
-Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.0.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，线格式与 1.2.3 逐字节相同。
+Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.1.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 只新增 `PermissionChanged` 与错误码 14，线格式的既有字段与 1.2.3 逐字节相同。
 
 **只有本文的数值与布局是规范性的。** 常量名指向 `src/` 中的定义处，便于逐条核对。
 
@@ -252,7 +252,7 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 | 消息 | 方向 | 字段 |
 |---|---|---|
 | `Resume` | C→H | `ticket_id: u64`、`nonce`、`last_frame_id: u32`、`last_input_seq: u32` |
-| `ResumeResult` | H→C | `ok: bool`、`code: u16`、`need: u64`、`ticket`（新票）、`session_id` |
+| `ResumeResult` | H→C | `ok: bool`、`code: u16`、`need: u64`、`ticket`（新票）、`session_id`、`permission_revision: u64` |
 
 ### 4.3 续接状态
 
@@ -264,6 +264,13 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 - 剪贴板按 `seq` 续传。
 
 失败码：`21` ResumeExpired、`35` ResumeMetaMismatch（票据与会话元数据不匹配）。恢复失败后客户端回到完整握手。
+
+**权限快照（2.1.0）**：`ResumeResult.permission_revision` 是主机当前的权限 revision。
+
+- 主机必须在恢复成功后**重发**当前 `PermissionChanged`（或携带同一 revision 的快照），`permission_revision` 必须等于该 revision；
+- 客户端收到的 `permission_revision` 为 `0` 或不小于本地 revision 时才继续；否则以 `Bye{3}`（Unauthorized）拒绝恢复；
+- 客户端在收到快照前**不得**注入输入：`SessionMachine::input_allowed()` 在快照到达前为 `false`；
+- handshake 返回的 `Session` 结构有一个 `permission_revision` 字段，表示本端当前广告的 revision；主机变更权限时必须同步它，否则下一次恢复会带旧 revision。
 
 ---
 
@@ -667,14 +674,14 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 ### 12.1 编码
 
-控制面载荷是 UTF-8 JSON，消息身份由 JSON 内的 `type` 字符串决定（serde tag），**没有数字类型号**。注册表共 55 项：
+控制面载荷是 UTF-8 JSON，消息身份由 JSON 内的 `type` 字符串决定（serde tag），**没有数字类型号**。注册表共 56 项：
 
 ```
 AudioStart AudioStop Auth Bye Challenge ChannelHello ChannelWelcome
 ClipAccept ClipDone ClipOffer ClipPull CodecConfig ControlOwner DecodeError
 DisplayChanged DisplayList Error FileAccept FileCancel FileDelete FileDone
 FileError FileGet FileList FileListing FileMeta FileMkdir FileOffer FileRename
-Hello HostStats InputConfig InputState InputStatus Ok Ping PlanePriorities Pong PreviewSubscription PrivacyState
+Hello HostStats InputConfig InputState InputStatus Ok PermissionChanged Ping PlanePriorities Pong PreviewSubscription PrivacyState
 Rejected RequestKeyframe Resume ResumeResult Saved Screenshot SendCad
 SessionEnded SessionInfo ShareRequest VideoAdjusted VideoConfig VideoReady
 VideoStop Welcome
@@ -689,7 +696,7 @@ VideoStop Welcome
 | 方向 | 消息 |
 |---|---|
 | C→H | Hello, Auth, Resume, ChannelHello, VideoConfig, VideoStop, RequestKeyframe, InputConfig, DecodeError, FileOffer, FileGet, FileList, FileCancel, ClipPull, AudioStart, AudioStop, Screenshot, SendCad, FileMkdir, FileDelete, FileRename, PreviewSubscription, ShareRequest |
-| H→C | Challenge, Welcome, ResumeResult, ChannelWelcome, Rejected, VideoReady, CodecConfig, VideoAdjusted, DisplayList, DisplayChanged, InputState, InputStatus, HostStats, Saved, SessionInfo, SessionEnded, ControlOwner, PrivacyState, FileAccept, FileMeta, FileListing |
+| H→C | Challenge, Welcome, ResumeResult, ChannelWelcome, Rejected, VideoReady, CodecConfig, VideoAdjusted, DisplayList, DisplayChanged, InputState, InputStatus, HostStats, Saved, SessionInfo, SessionEnded, ControlOwner, PrivacyState, PermissionChanged, FileAccept, FileMeta, FileListing |
 | 双向 | Bye, Error, Ok, Ping, Pong, PlanePriorities, ClipOffer, ClipAccept, ClipDone, FileDone, FileError |
 
 表中未列出的名字一律视为非法方向并报 `WrongDirection`。
@@ -716,6 +723,53 @@ VideoStop Welcome
 ### 12.4.1 PrivacyState
 
 `PrivacyState` 是主机权威、单调 revision 的隐私屏状态：`{revision u64, state u8, overlay_active bool, reason String, local_unlock_revision u64}`。`state` 为 0 off / 1 on / 2 unavailable；`revision` 必须严格递增，客户端丢弃旧 revision；`local_unlock_revision` 记录客户端本地已关闭的最近 host revision，只影响本地 overlay，不回传主机。`reason` ≤ 256 B。
+
+### 12.4.2 PermissionChanged（2.1.0）
+
+`PermissionChanged`（H→C）是主机权威的权限变更：`{revision u64, actor u64, role u8, before u16, after u16}`。
+
+`SessionRole`：`0` owner、`1` controller、`2` viewer。角色默认权限：
+
+| role | 默认 `PermissionSet` |
+|---|---|
+| `0` owner | 全部六项 |
+| `1` controller | 全部六项 |
+| `2` viewer | `CLIPBOARD_READ`、`FILE_READ`、`AUDIO`（无输入、无剪贴板写、无文件写） |
+
+`PermissionSet` 位定义（只增不复用）：
+
+| 位 | 常量 | 含义 |
+|---|---|---|
+| 0 | `INPUT` | 注入键鼠/触摸/文本 |
+| 1 | `CLIPBOARD_READ` | 读取对端剪贴板 |
+| 2 | `CLIPBOARD_WRITE` | 写入对端剪贴板 |
+| 3 | `FILE_READ` | `FileGet` / `FileList` |
+| 4 | `FILE_WRITE` | `FileOffer` / `FileMkdir` / `FileDelete` / `FileRename` |
+| 5 | `AUDIO` | 打开音频流 |
+
+未知位必须原样保留，不得因为出现未知位拒绝变更。
+
+规则：
+
+- `revision` 必须**严格递增**；接收方已持有同值或更大 revision 时忽略该消息（不回退、不报错），重放不得改变状态；
+- `before` 是发送方对上一集合的视图；与本端当前集合不相等即为漂移，接收方**不应用**该变更并记录审计，由主机重发快照；
+- `after` 不得为 `0`；`role` 必须是已知值；
+- 新会话的初始权限是 `revision = 1`、role `owner`、全部六项；
+- 主机必须在**消息入口**按权限表强制（不只看 UI 按钮），越权请求回 `Error{3}`，不得静默丢弃：
+
+| 消息 | 需要的权限 |
+|---|---|
+| `InputConfig` / `SendCad` / `Screenshot` | `INPUT` |
+| `ClipPull` / `ClipAccept` | `CLIPBOARD_READ` |
+| `ClipOffer` | `CLIPBOARD_WRITE` |
+| `FileOffer` / `FileMkdir` / `FileDelete` / `FileRename` | `FILE_WRITE` |
+| `FileGet` / `FileList` | `FILE_READ` |
+| `AudioStart` | `AUDIO` |
+
+- **执行点复核**：已入队的侧效动作在下发前按当前 revision 重新判定，过期动作回 `Error{3}` 而不是静默丢弃；
+- **恢复**：`ResumeResult.permission_revision` 必须是主机当前 revision，否则客户端以 `Bye{3}` 拒绝恢复（见 §4.3）；
+- **审计**：权限变更与控制权转移（`ControlOwner`）都必须留痕，上限 64 条，超出丢最旧；
+- **限流身份**：同一凭证/来源连续失败进冷却时回 `Error{14 TooManyAttempts}`，必带 `retry_after_ms`；冷却期内新的失败请求**不得**延长冷却；限流表满时拒绝新 key，不驱逐活跃记录。
 
 ### 12.5 目录浏览
 
@@ -758,6 +812,7 @@ VideoStop Welcome
 | 11 | `HostFingerprintMismatch` | Fatal |
 | 12 | `SignatureInvalid` | Fatal |
 | 13 | `TokenInvalid` | Fatal |
+| 14 | `TooManyAttempts` | NeedsUser |
 | 20 | `SessionTakenOver` | Fatal |
 | 21 | `ResumeExpired` | RetryableTransport |
 | 30 | `FileTooLarge` | Fatal |
@@ -817,6 +872,7 @@ VideoStop Welcome
 | INV-10 | `PlanePriorities.priorities` 恒 8 项；`ack` 必须回显 `req_id` |
 | INV-11 | 恢复票据一次性；重放必须拒绝并保留原会话状态 |
 | INV-12 | 任何超时都必须显式失败或显式重试，不得静默继续 |
+| INV-13 | 权限 revision 严格递增；越权请求必须回 `Error{3}`，重放旧 revision 不得回退权限 |
 
 ---
 
@@ -862,5 +918,5 @@ VideoStop Welcome
 6. 音频 5 s 空闲后重锚，`clock_skew_ppm` 有值；
 7. `PlanePriorities` 双向 ack 成对，`AdaptivePriorities` 不把 control 降档；
 8. 所有超时按 §14 的预算触发并有日志；
-9. 错误码表 33 项可往返映射（`code → 名称 → code`）；
+9. 错误码表 34 项可往返映射（`code → 名称 → code`）；
 10. 未知 `type` / 未知 TLV 不引起断开。

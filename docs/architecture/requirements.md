@@ -95,7 +95,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 
 | ID | 需求 | 代码证据 | 验收 |
 |---|---|---|---|
-| AW-REQ-020 | `ControlMessage` 有 55 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
+| AW-REQ-020 | `ControlMessage` 有 56 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
 | AW-REQ-021 | JSON 使用 `type` 字段分派；`to_json` 生成同一 tag；未知类型原样回写。 | `message.rs` | `full_control_registry_roundtrip` |
 | AW-REQ-022 | control 类型表、`type_name`、分派由同一张表生成；新增类型不得只改一处。 | `control_dispatch!` | `protocol_spec_control_registry_matches_code`、`full_control_registry_roundtrip` |
 | AW-REQ-023 | 状态机必须按方向表拒绝错误方向；`Unknown` 在状态机中静默忽略，不得 panic。 | `src/machine.rs`、`direction_allowed` | `machine` 方向/Unknown 测试 |
@@ -144,6 +144,16 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 | AW-REQ-061 | 错误必须带 class/need/retry_after_ms 语义；可由 `ErrorInfo` 平铺为 `Error` control 消息。 | `ErrorInfo`、`ErrorReply` | error reply 往返 |
 | AW-REQ-062 | 协议层不替代 TLS；签名只证明持有 `public_key`，host 指纹可选固定；未鉴权消息有 128 KiB 上限。 | handshake、128 KiB 读限 | 签名/证书/上限测试 |
 | AW-REQ-063 | 未知扩展 tag 跳过并计数；已知 tag 重复/超限/TLV 尾随拒绝。 | `Extensions` | TLV 测试 |
+
+### 3.8 会话权限（2.1.0）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-064 | `SessionRole` 为 owner/controller/viewer；viewer 默认无输入/剪贴板写/文件写；`PermissionSet` 六位只增不复用，未知位保留。 | `src/permission.rs` | `role_defaults_follow_the_roadmap`、`unknown_bits_survive_and_are_reported` |
+| AW-REQ-065 | `PermissionChanged.revision` 严格递增；重放/陈旧变更不回退；`before` 与本地视图不符视为漂移并拒绝应用。 | `PermissionState::apply`、`machine.rs` | `permission_change_requires_a_strictly_newer_revision`、权限矩阵测试 |
+| AW-REQ-066 | host 在消息入口按权限表强制，越权回 `Error{3}`；已入队侧效动作在下发前按当前 revision 复核。 | `required_permission`、`denied_reply`、`ActionQueue::reauthorize` | 越权/复核测试 |
+| AW-REQ-067 | 恢复后必须带 `ResumeResult.permission_revision` 快照，缺失或落后以 `Bye{3}` 拒绝；快照前不得注入输入。 | `SessionMachine::check_resume_permissions`、`input_allowed` | 恢复权限门禁测试 |
+| AW-REQ-068 | 同一凭证连续失败进入冷却回 `Error{14 TooManyAttempts}` 且必带 `retry_after_ms`；冷却不被新失败延长；表满拒新 key。 | `RateLimiter` | `cooldown_is_not_extended_by_new_failures`、`full_rate_limit_table_rejects_new_keys_instead_of_evicting` |
 
 ### 3.8 能力位与扩展状态
 
