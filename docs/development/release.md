@@ -21,11 +21,12 @@
 | `2.6.2` | 历史 | 评审 P3/P4：credit 夹取与块对齐、音频缓冲上限与 PTS 上限、时钟基线离群与重锚、窗口配置除零守卫、通道号判据统一、compile_fail target 可覆盖；线上字节零变化 |
 | `2.6.3` | 历史 | 第二轮评审 15 条：恢复期权限两侧责任、新会话 revision 复位、`clock_ms()` 统一、`FEC_RS` 系数与尾组宽度对齐规范、音频锚点滑动、`hdr_len` 严格相等 |
 | `2.6.4` | 历史 | 第三轮评审 12 条：音频一个包永久静音（P1）、估计器解耦、时钟引导期重锚、`set_tail` 交付与尾长声明保留、跳队上限、恢复期两侧 API |
-| `2.6.5` | 当前（评审修复补丁） | 第四轮评审（只审音频）：被拒首包不写锚点、跳队 200 ms 强制恢复、pts 校验改相对基准、淘汰按到达时间、seq 回绕 |
+| `2.6.5` | 历史 | 第四轮评审（只审音频）：被拒首包不写锚点、跳队 200 ms 强制恢复、pts 校验改相对基准、淘汰按到达时间、seq 回绕 |
+| `2.6.6` | 当前（CI 与 lint 补丁） | CI 门禁：push/tag 自动跑四条（ubuntu+windows）、`msrv` 单独 job、clippy 1.100 的 `needless_range_loop` 修复；产品行为零变化 |
 | wire `400` | 当前 | 1.x 线格式；1.x 不协商 |
 
 逐版发布说明（面向集成方，也用做 GitHub Release 正文）见 [发布说明目录](release-notes/README.md)：
-最新为 [v2.6.5](release-notes/v2.6.5.md)。
+最新为 [v2.6.6](release-notes/v2.6.6.md)。
 
 ## 发布前检查
 
@@ -52,7 +53,7 @@ cargo doc --no-deps --offline
 - standalone 仓库只保留当前需要的 tag；历史 0.x tag 不迁入。
 - 产品通过 Git tag 依赖：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.5" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.6" }
   ```
 - 发布后由宿主刷新 `Cargo.lock`。
 

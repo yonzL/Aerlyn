@@ -134,3 +134,11 @@ cargo doc --no-deps --offline
 - [x] 两条 P1（被拒首包写锚点、跳队无恢复）与 P2（pts 校验隐含同纪元）逐条写进评审页与发布说明；
 - [x] AW-REQ-104 的音频句已退役并指向 AW-REQ-106（避免下一轮把锚点滑动加回来）；
 - [x] annotated tag `v2.6.5`，不移动既有 tag。
+
+### v2.6.6（2026-12-03，CI 与 lint 补丁）
+
+- [x] `cargo test --workspace --all-targets --all-features --offline` → 380 passed / 0 failed；
+- [x] clippy / fmt / doc 全绿（本地 clippy 1.99 + **CI 的 clippy 1.100**，后者抓到 `needless_range_loop` 并已修）；
+- [x] **门禁可复验**：`.github/workflows/ci.yml` 的 `gate` job 在 push/tag 时跑同样四条，ubuntu + windows 各一份；
+- [x] 产品行为零变化（无 wire/API 语义改动）；
+- [x] annotated tag `v2.6.6` 的推送触发 CI，运行记录写进发布说明。
