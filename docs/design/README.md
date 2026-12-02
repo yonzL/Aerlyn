@@ -28,8 +28,8 @@ Aerlyn Wire 的设计目标不是“把所有远程桌面功能塞进一个库�
 - [版本策略](versioning.md)：1.0.0 冻结、2.6.0 当前、wire 400、tag 与依赖规则。
 - [1.x → 2.0.0 迁移指南](api-migration-2.0.md)：`#[non_exhaustive]` 的三种编译失败与迁移写法、A 清单类型表。
 - [2.0 路线图](2.0-roadmap.md)：2.0.0 API 可演进性、2.1 权限、2.2 输入/显示/剪贴板、2.3 媒体策略、2.4 媒体编码与恢复、2.5 韧性与可观测、2.6 冻结；按 wire 风险分层排期。
-- [上游协议对比与 2.x 吸收清单](upstream-rd-protocol-comparison.md)：CrossDesk / PiuLink 对照、A/B/C 分档（18 采纳项、7 候选、9 反例）与逐项门禁；2.x 候选的唯一权威。
-- [上游协议对比与 2.x 吸收清单](upstream-rd-protocol-comparison.md)：与 CrossDesk / PiuLink 的远程桌面协议对照、A/B/C 分档、每条吸收项的落点与门禁。
+- [2.4 媒体编码与恢复决策记录](2.4-fec-decisions.md)：A8/A9 的承载、默认开关与 A9-b 自适应冗余率；含被否方案与「什么时候该重开这个决定」。
+- [上游协议对比与 2.x 吸收清单](upstream-rd-protocol-comparison.md)：CrossDesk / PiuLink 对照、A/B/C 分档（18 采纳项、7 候选、9 反例）、每条吸收项的落点与门禁；2.x 候选的唯一权威。
 
 ## 相关页面
 

@@ -59,5 +59,6 @@ cargo test --offline --test redundancy_experiment -- --nocapture
 ## 相关页面
 
 - [协议规范 §6.5.2 Reed–Solomon 校验片](protocol.md)
+- [2.4 媒体编码与恢复决策记录](../design/2.4-fec-decisions.md)
 - [需求规格](requirements.md)（AW-REQ-093 / AW-REQ-094）
 - [2.0 里程碑验收](2.0-acceptance.md)（M5）
