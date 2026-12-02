@@ -269,7 +269,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 | AW-REQ-101 | `now_ms == 0` 的时钟回退必须走统一入口 `clock_ms()`：通道 token TTL、入站 Ping 限流、幂等表窗口都不得拿裸 `0` 做时间运算。 | `SessionMachine::clock_ms` | `tests/review_fixes.rs::review_b3_*`、`review_7_token_ttl_*` |
 | AW-REQ-102 | `client_resume` 必须拒绝 `permission_revision == 0` 的恢复；`FileDone.size` 与 `FileMeta.size` 同样受 `MAX_FILE_BYTES` 约束。 | `client_resume`、`machine.rs` 的 FileDone 分支 | `tests/review_fixes.rs::review_b5_*` |
 | AW-REQ-103 | `FEC_RS` 的 Cauchy 系数是固定列号（`y_j = 4 + j`），不得按收到的片数反推 `m`；尾组校验片恒为 1080 B 并接受 2.6.2 的短形式；`tail_len` 在写状态前比对且不符即丢帧；RS 与 XOR 同槽位不冲突。 | `src/fec.rs::RS_PARITY_SLOTS`、`video_datagram.rs` 的 `shard_len_acceptable`/`push`/`set_tail` | `src/video_datagram.rs::round2_fix_tests`（4 个） |
-| AW-REQ-104 | 音频锚点必须在 PTS 偏移超过 `MAX_PTS_SKEW_US` 且样本健康时前移，连续播放超过 5 分钟不得让排期失效；`ClockBaseline` 连续 8 条离群必须自动重锚。 | `src/audio.rs::push`、`src/timing.rs` | `audio::tests::ten_minute_playout_delay_stays_bounded`、`tests/review_fixes.rs::review_11_*` |
+| AW-REQ-104 | ~~音频锚点在 PTS 偏移超过 `MAX_PTS_SKEW_US` 且样本健康时前移~~ **已退役**（2.6.4 删除锚点滑动，音频侧改由 §3.17 的时间戳校验承担）；仍生效的只有 `ClockBaseline` 的离群与重锚部分。 | `src/timing.rs` | `tests/review_fixes.rs::review_11_*` |
 | AW-REQ-105 | `hdr_len` 必须严格等于 `36 + 8*rect_count`；`PlaneMessage` 必须能解码 ch2 `FRAME_TAIL`；窗口算式的所有除法都走 `effective_block`。 | `src/media.rs::decode_any`、`src/plane_message.rs`、`src/transfer.rs` | `media::tests::extra_header_bytes_are_rejected`、`tests/review_fixes.rs::review_c3_*` |
 
 ### 3.17 第三轮评审修复（2.6.4）
@@ -281,3 +281,12 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 | AW-REQ-108 | `ClockBaseline` 的自动重锚只允许发生在引导期（重锚后前 `BOOTSTRAP_SAMPLES` 条），之后连续离群不得搬动基线。 | `src/timing.rs` | `tests/review_fixes.rs::review_11_*` |
 | AW-REQ-109 | `set_tail` 期间补齐的帧必须可取出（`take_ready`）；尾长不符丢弃时保留声明，重传仍被拦下；每帧校验片上限含 XOR 槽位（`4+1`）。 | `src/video_datagram.rs` | `round3_fix_tests`（2 个）、`round3_width_tests`（1 个） |
 | AW-REQ-110 | 恢复必须由 `begin_resume()` 显式开启；杂散 `ResumeResult{ok:false}` 不得清掉已建立的会话；主机侧提供 `restore_resume_with_permissions()`；客户端提供 `client_resume_with_result()` 以便跑完整权限门禁。 | `src/machine.rs`、`src/handshake.rs` | `tests/review_fixes.rs::review_r3_stray_resume_result_*`、`review_b2_*` |
+
+### 3.18 第四轮评审修复（2.6.5）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-111 | 时间戳校验必须先于任何锚点写入；被拒的包不得推进 `first_*`、`next_seq` 或空闲计时。 | `src/audio.rs::push` | `tests/review_fixes.rs::review_r4_poisoned_first_packet_*` |
+| AW-REQ-112 | 时间戳基准是**相对**的（`pts - arrival` 的最小值），不得要求对端 `pts` 与本端 `arrival` 同纪元。 | `src/audio.rs` 的 `base_delta` | `review_r4_remote_pts_epoch_still_plays` |
+| AW-REQ-113 | 跳队被拒必须有恢复路径：拒绝只持续 `MAX_JUMP_WAIT_MS`（200 ms），过后强制接受并计 `seq_jump_forced`。 | `src/audio.rs::pop` | `review_r4_long_outage_recovers` |
+| AW-REQ-114 | 缓冲淘汰按到达时间最旧，不按 seq 最小；seq 回绕按前向距离处理。 | `src/audio.rs` | `review_r4_sequence_wrap_keeps_playing_in_order`、`audio.rs` 测试 |

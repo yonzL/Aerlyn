@@ -123,3 +123,12 @@ cargo doc --no-deps --offline
 - [x] P1 的根因（锚点滑动把对端可控 `pts` 当排期基准）写进评审页与发布说明；修法是把上限从排期移到入队；
 - [x] 宿主侧 API 变化（`begin_resume` / `client_resume_with_result` / `restore_resume_with_permissions` / `take_ready`）逐条列进发布说明；
 - [x] annotated tag `v2.6.4`，不移动既有 tag。
+
+### v2.6.5（2026-12-02，第四轮独立评审：只审音频）
+
+- [x] `cargo test --workspace --all-targets --all-features --offline` → 380 passed / 0 failed；
+- [x] clippy / fmt / doc 全绿；`consistency_audit` + `spec_consistency`（含 AW-REQ-111–114）全绿；
+- [x] 线上字节零变化；新增统计 `JitterStats::seq_jump_forced`；
+- [x] 两条 P1（被拒首包写锚点、跳队无恢复）与 P2（pts 校验隐含同纪元）逐条写进评审页与发布说明；
+- [x] AW-REQ-104 的音频句已退役并指向 AW-REQ-106（避免下一轮把锚点滑动加回来）；
+- [x] annotated tag `v2.6.5`，不移动既有 tag。

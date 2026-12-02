@@ -40,7 +40,7 @@ docs/development/   构建、测试、发布
 
 - [测试与验证](testing.md)
 - [版本与发布](release.md)
-- [发布说明目录](release-notes/README.md)（逐版说明，最新 [v2.6.4](release-notes/v2.6.4.md)）
+- [发布说明目录](release-notes/README.md)（逐版说明，最新 [v2.6.5](release-notes/v2.6.5.md)）
 - [冻结检查清单](freeze-checklist.md)
 - [架构总览](../architecture/README.md)
 - [2.0 里程碑验收](../architecture/2.0-acceptance.md)

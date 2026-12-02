@@ -58,7 +58,7 @@ peer bytes
 
 ## 相关页面
 
-- [协议规范 2.6.4](protocol.md)
+- [协议规范 2.6.5](protocol.md)
 - [分层与传输边界](layering.md)
 - [多 viewer 预算基准](multi-viewer-budget.md)
 - [自适应冗余率实验](fec-adaptive-redundancy.md)

@@ -1,15 +1,15 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.6.4（wire 400）
+title: Aerlyn Wire 协议规范 2.6.5（wire 400）
 status: active
-version: 2.6.4
+version: 2.6.5
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.6.4
+# Aerlyn Wire 协议规范 2.6.5
 
 Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.6.1 的完整线格式与状态机规范；2.6.1 是评审修复补丁（3 RTT 握手、FEC 校验片上界与恢复系数、恢复期权限门禁、文件/通道 token 硬化），wire 仍 `400`；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
@@ -770,11 +770,11 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 - 目标延迟 = `clamp(平滑抖动 × 系数, 20 ms, 200 ms)`，初始 50 ms；
 - 平均到达间隔**连续超过 5 s**（`CLOCK_REANCHOR_IDLE_MS`）触发重锚：重置首包时间、首包 pts、下一 `seq`，抖动归零，目标延迟回 50 ms，计数 `clock_reanchors += 1`；
 - `clock_skew_ppm` 用最小二乘拟合到达时刻与 `pts_us` 的斜率，供长时间播放的漂移补偿；
-- 统计字段：`received / played / dropped_late / duplicates / recovered_red / target_ms / max_jitter_ms / playout_delay_ms / clock_reanchors / clock_skew_ppm`。
+- 统计字段：`received / played / dropped_late / duplicates / recovered_red / target_ms / max_jitter_ms / playout_delay_ms / clock_reanchors / clock_skew_ppm / seq_jump_forced`。
 - **缓冲有界**：同时保留的包数 ≤ `MAX_JITTER_PACKETS = 512`（≈ 5.1 s 音频），超出丢最旧并计入 `dropped_late`；
-- **时间戳合理性 + 跳队上限**：单包的 `pts_us` 与它自己的到达时刻相差超过 `MAX_PTS_SKEW_US`（5 分钟）时，该包在**入队前**就被丢弃并计入 `dropped_late`——既不参与排期，也不能推动任何锚点。排期 `due` 用 `due_base + (pts - first_pts)`（`saturating_add`，**不夹上限**）。
-  队头缺失时允许向前跳的最大距离是 `MAX_SEQ_JUMP`（256 包 ≈ 2.5 s）：更大的 `seq` 跳跃说明对端给出的序号不可信，或发生了长断流（后者交给空闲重锚），不得直接把播放头拖到未来。
-
+- **时间戳合理性（相对基准，不要求同纪元）**：每个包算 `delta = pts - arrival`；开播前基准取最小 delta（首包被投毒时后续合法包会把基准拉回真实值），开播后只允许偏离基准不超过 `MAX_PTS_SKEW_US`（5 分钟），否则**入队前**丢弃并计 `dropped_late`。被拒的包不推任何锚点。
+- **跳队上限 + 恢复**：队头缺失时允许向前跳 `MAX_SEQ_JUMP`（256 包 ≈ 2.5 s）；超过它先拒绝，但拒绝只持续 `MAX_JUMP_WAIT_MS`（200 ms）——真实的长断流靠这个窗口恢复，单包投毒则会在窗口内被插队的合法小 seq 顶掉。强制接受计入 `seq_jump_forced`。
+- **淘汰按到达时间**：`MAX_JITTER_PACKETS` 满时丢**到达最久**的包，不按 seq 最小丢（后者在高 seq 洪泛时会先赶走播放头附近的合法包）。
 
 ---
 

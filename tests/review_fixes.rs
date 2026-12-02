@@ -718,3 +718,137 @@ fn review_r3_seq_jump_is_bounded() {
     );
     assert_eq!(jb.pop(10_000_000), None, "评审 R3：跳队必须有上限");
 }
+
+// ---- 第四轮评审（2026-12-02，2.6.5）----
+
+#[test]
+fn review_r4_poisoned_first_packet_does_not_set_the_anchor() {
+    use aerlyn_wire::AudioPacket;
+    for honest_start in [0u32, 100, 1000] {
+        let mut jb = aerlyn_wire::JitterBuffer::new(50);
+        // 首包 pts 畸形：必须在写锚点之前被拒。
+        jb.push(
+            AudioPacket {
+                seq: 0,
+                pts_us: u64::MAX,
+                data: vec![0; 4],
+            },
+            60_000,
+        );
+        let mut last = None;
+        for i in honest_start..(honest_start + 1_000) {
+            let pts = u64::from(i) * 10_000;
+            jb.push(
+                AudioPacket {
+                    seq: i,
+                    pts_us: pts,
+                    data: vec![0; 4],
+                },
+                pts + 60_000,
+            );
+            while let Some(p) = jb.pop(pts + 460_000) {
+                last = Some(p.seq);
+            }
+        }
+        assert!(
+            jb.stats().played >= 990,
+            "毒化首包后合法流必须照常播放（honest_start={honest_start}, played={}）",
+            jb.stats().played
+        );
+        assert!(last.is_some());
+    }
+}
+
+#[test]
+fn review_r4_long_outage_recovers() {
+    use aerlyn_wire::AudioPacket;
+    for lost in [256u32, 257, 400, 1_000] {
+        let mut jb = aerlyn_wire::JitterBuffer::new(50);
+        let mut seq = 0u32;
+        let mut now = 0u64;
+        for _ in 0..100 {
+            jb.push(
+                AudioPacket {
+                    seq,
+                    pts_us: u64::from(seq) * 10_000,
+                    data: vec![0; 4],
+                },
+                now,
+            );
+            while jb.pop(now + 400_000).is_some() {}
+            seq += 1;
+            now += 10_000;
+        }
+        seq += lost;
+        now += u64::from(lost) * 10_000;
+        for _ in 0..600 {
+            jb.push(
+                AudioPacket {
+                    seq,
+                    pts_us: u64::from(seq) * 10_000,
+                    data: vec![0; 4],
+                },
+                now,
+            );
+            while jb.pop(now + 400_000).is_some() {}
+            seq += 1;
+            now += 10_000;
+        }
+        assert!(
+            jb.stats().played >= 690,
+            "断流 {lost} 包后必须继续播，played={}",
+            jb.stats().played
+        );
+    }
+}
+
+#[test]
+fn review_r4_remote_pts_epoch_still_plays() {
+    use aerlyn_wire::AudioPacket;
+    let mut jb = aerlyn_wire::JitterBuffer::new(50);
+    for i in 0..300u32 {
+        let pts = u64::from(i) * 10_000; // 对端自己的纪元
+        let arrival = 5_000_000_000 + pts + 20_000; // 宿主开机时钟，差 5000 s
+        jb.push(
+            AudioPacket {
+                seq: i,
+                pts_us: pts,
+                data: vec![0; 4],
+            },
+            arrival,
+        );
+        while jb.pop(arrival + 100_000).is_some() {}
+    }
+    assert!(
+        jb.stats().played >= 290,
+        "跨纪元的 pts 不得被全丢（played={}）",
+        jb.stats().played
+    );
+    assert_eq!(jb.stats().dropped_late, 0);
+}
+
+#[test]
+fn review_r4_sequence_wrap_keeps_playing_in_order() {
+    use aerlyn_wire::AudioPacket;
+    let mut jb = aerlyn_wire::JitterBuffer::new(50);
+    let base = u32::MAX - 2;
+    let mut played = Vec::new();
+    let mut now = 0u64;
+    for i in 0..8u32 {
+        let seq = base.wrapping_add(i);
+        jb.push(
+            AudioPacket {
+                seq,
+                pts_us: u64::from(i) * 10_000,
+                data: vec![0; 4],
+            },
+            now,
+        );
+        while let Some(p) = jb.pop(now + 400_000) {
+            played.push(p.seq);
+        }
+        now += 10_000;
+    }
+    let expected: Vec<u32> = (0..8u32).map(|i| base.wrapping_add(i)).collect();
+    assert_eq!(played, expected, "回绕后必须按 seq 递增播放");
+}

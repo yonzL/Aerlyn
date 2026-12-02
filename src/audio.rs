@@ -41,6 +41,8 @@ pub struct JitterStats {
     pub playout_delay_ms: u32,
     pub clock_reanchors: u64,
     pub clock_skew_ppm: i32,
+    /// 跳队超过 `MAX_SEQ_JUMP` 但已等待足 `MAX_JUMP_WAIT_MS` 而强制接受次数。
+    pub seq_jump_forced: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -60,6 +62,10 @@ pub struct JitterBuffer {
     /// 估计器（最小二乘 / 抖动）的原点，与播放锚点解耦。
     est_arr_us: Option<u64>,
     est_pts_us: Option<u64>,
+    /// 首个被接受包的 `pts - arrival`（i128），用于相对偏离校验。
+    base_delta: Option<i128>,
+    /// 跳队被拒的起始时刻；超过 `MAX_JUMP_WAIT_MS` 就强制接受。
+    jump_blocked_since_us: Option<u64>,
     last_arrival_us: Option<u64>,
     clock_skew: f64,
     skew_n: u64,
@@ -90,6 +96,8 @@ impl JitterBuffer {
             first_pts_us: None,
             est_arr_us: None,
             est_pts_us: None,
+            base_delta: None,
+            jump_blocked_since_us: None,
             last_arrival_us: None,
             clock_skew: 0.0,
             skew_n: 0,
@@ -119,6 +127,8 @@ impl JitterBuffer {
             first_pts_us: None,
             est_arr_us: None,
             est_pts_us: None,
+            base_delta: None,
+            jump_blocked_since_us: None,
             last_arrival_us: None,
             clock_skew: 0.0,
             skew_n: 0,
@@ -160,9 +170,11 @@ impl JitterBuffer {
             self.first_arrival_us = None;
             self.first_pts_us = None;
         }
-        // 估计器原点也一并重来（下一个包会重新打点）。
+        // 估计器原点与时间戳基准也一并重来（下一个包会重新打点）。
         self.est_arr_us = None;
         self.est_pts_us = None;
+        self.base_delta = None;
+        self.jump_blocked_since_us = None;
         self.jitter_ms = 0.0;
         self.clock_skew = 0.0;
         self.skew_n = 0;
@@ -183,27 +195,60 @@ impl JitterBuffer {
         {
             self.reanchor();
         }
-        self.last_arrival_us = Some(arrival_us);
-        if self.first_arrival_us.is_none() {
-            self.first_arrival_us = Some(arrival_us);
-            self.first_pts_us = Some(packet.pts_us);
-            self.next_seq = Some(packet.seq);
+
+        // 时间戳合理性必须**先于任何状态写入**：被拒包不能推任何锄点。
+        //
+        // 比较用「相对基准的偏移变化」而不是绝绝对值：`pts` 是发送端的采集时间戳，
+        // 它的纪元由对端决定，要求与本端 `arrival_us` 同纪元是一个没写进契约的新约束。
+        //
+        // 基准在**开播前**取最小值（与 `ClockBaseline` 同思路）：首个包被投毒成
+        // 巨大偏移时，后续合法包会把基准拉回真实值；开播后只允许小幅波动，
+        // 超过 `MAX_PTS_SKEW_US` 一律丢弃。
+        let delta = i128::from(packet.pts_us) - i128::from(arrival_us);
+        if let Some(base) = self.base_delta {
+            let deviation = delta - base;
+            let ok = if self.stats.played == 0 {
+                deviation <= i128::from(MAX_PTS_SKEW_US)
+            } else {
+                deviation.abs() <= i128::from(MAX_PTS_SKEW_US)
+            };
+            if !ok {
+                self.stats.dropped_late += 1;
+                return;
+            }
         }
+
         // RED 会重复携带前两包；陈旧/重复包不能参与抖动 EWMA，否则
-        // 同一帧的旧时间戳会把目标窗口推到上限。
-        if self.packets.contains_key(&packet.seq)
-            || (self.stats.played > 0 && self.next_seq.is_some_and(|n| packet.seq < n))
-        {
+        // 同一帧的旧时间戳会把目标窗口推到上限。回绕按前向距离比较。
+        // “behind” = 相对 `next_seq` 的前向距离落在负半区（回绕安全）。
+        let behind = self
+            .next_seq
+            .is_some_and(|n| (packet.seq.wrapping_sub(n) as i32) < 0);
+        if self.packets.contains_key(&packet.seq) || (self.stats.played > 0 && behind) {
             self.stats.duplicates += 1;
             return;
         }
 
-        // 时间戳合理性：`pts` 与到达时刻相差超过 5 分钟就是坏数据，直接丢弃。
-        // 以前是「夹到 300 s」参与排期，结果是连续播放 5 分钟后排期冻结；
-        // 而把上限拿掉又让一个巨型 pts 把播发头拖到未来（第三轮评审 P1/C1）。
-        if packet.pts_us.abs_diff(arrival_us) > MAX_PTS_SKEW_US {
-            self.stats.dropped_late += 1;
-            return;
+        // 从这一行开始才承认这个包：推进空闲计时与所有锄点。
+        self.last_arrival_us = Some(arrival_us);
+        if self.first_arrival_us.is_none() {
+            self.first_arrival_us = Some(arrival_us);
+            self.next_seq = Some(packet.seq);
+        }
+        // 基准：没有时取当前包（开播前则取最小值）；锄点由 `first_arrival - base` 导出，
+        // 因此被投毒的首包自己的 `pts` 永远不会成为排期锄点。
+        if self.base_delta.is_none() {
+            self.base_delta = Some(delta);
+        }
+        let lower_base = self.stats.played == 0 && self.base_delta.is_some_and(|b| delta < b);
+        if lower_base {
+            self.base_delta = Some(delta);
+        }
+        if self.first_pts_us.is_none() || lower_base {
+            let first_arrival = self.first_arrival_us.unwrap_or(arrival_us);
+            let base = self.base_delta.unwrap_or(delta);
+            let first_pts = i128::from(first_arrival) - base;
+            self.first_pts_us = Some(first_pts.clamp(0, i128::from(u64::MAX)) as u64);
         }
 
         // 估计器（最小二乘 / 抖动 EWMA）用自己的原点，不跟播放锚点走：
@@ -257,8 +302,15 @@ impl JitterBuffer {
         self.packets
             .insert(packet.seq, Entry { packet, arrival_us });
         // 对端可以持续送不同 seq（每包 ≤ 64 KiB）；缓冲必须有上限（评审 9）。
+        // 淘汰按**到达时间**最旧，不按 seq 最小：对端用高 seq 洪泛时，
+        // 按 seq 淘汰会先把播放头附近的合法包赶出去（第四轮评审）。
         while self.packets.len() > MAX_JITTER_PACKETS {
-            let Some(oldest) = self.packets.keys().next().copied() else {
+            let Some(oldest) = self
+                .packets
+                .iter()
+                .min_by_key(|(_, entry)| entry.arrival_us)
+                .map(|(seq, _)| *seq)
+            else {
                 break;
             };
             self.packets.remove(&oldest);
@@ -295,13 +347,24 @@ impl JitterBuffer {
         if now_us < wait_until {
             return None;
         }
-        let first = *self.packets.keys().next()?;
-        // 跳队必须有上限：否则对端把 `seq` 写大就能把播放头拖到未来，
-        // 之后所有合法包都命中 `seq < next_seq` 被当作重复丢掉（第三轮评审 P1）。
-        // 真的大断流由空闲重锚（`reanchor()`）处理，不靠跳队。
+        // 候选包取「相对 next 前向距离最小」的那个（回绕安全）。
+        let first = self
+            .packets
+            .keys()
+            .copied()
+            .min_by_key(|seq| seq.wrapping_sub(next))?;
+        // 跳队要防「对端把 seq 写大把播放头拖到未来」，但不能因此死锁：
+        // 真实的 2.5 s+ 断流与单包投毒在**时间**上可区分——前者会让队头一直
+        // 是那个远跳包，后者很快就有合法小 seq 包插进来。所以拒绝只持续
+        // `MAX_JUMP_WAIT_MS`，过后必须接受并继续播（期间计 `dropped_late`）。
         if first.wrapping_sub(next) > MAX_SEQ_JUMP {
-            return None;
+            let blocked_since = *self.jump_blocked_since_us.get_or_insert(now_us);
+            if now_us.saturating_sub(blocked_since) < u64::from(MAX_JUMP_WAIT_MS) * 1_000 {
+                return None;
+            }
+            self.stats.seq_jump_forced += 1;
         }
+        self.jump_blocked_since_us = None;
         self.stats.dropped_late += 1;
         self.next_seq = Some(first);
         let entry = self.packets.remove(&first)?;
@@ -412,6 +475,12 @@ pub const MAX_PTS_SKEW_US: u64 = 300_000_000;
 /// 后者交给空闲重锚（`reanchor()`），而不是让播放头直接跳到未来。
 pub const MAX_SEQ_JUMP: u32 = 256;
 
+/// 跳队被拒后等待多久就强制接受（毫秒）。
+///
+/// 真实的 2.5 s+ 断流与「单包把 seq 写大」在时间上可分：前者让远跳包一直
+/// 占着队头，后者很快会有合法小 seq 包插进来。这个窗口就是两者的分界。
+pub const MAX_JUMP_WAIT_MS: u32 = 200;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,10 +587,11 @@ mod tests {
 
     #[test]
     fn ten_minute_playout_delay_stays_bounded() {
-        // 10 分钟连续流：首末一分钟的**排期延迟**（pop 时刻 - 采集时刻）应当相当，
-        // 且不丢包。2.6.2 曾把 300 s 上限写成绝对基准，第 5 分钟后 due 被冻结，
-        // 延迟从 ~205 ms 崩到 ~90 ms —— 这个测试就是那次回归的看守。
+        // 10 分钟连续流：测量**缓冲停留时间**（pop 时刻 − 该包自己的到达时刻），
+        // 而不是「pop 时刻 − 采集时刻」——后者混着固定网络延迟，2.6.2 的排期冻结
+        // 反而会让它变小，测不出回归。末分钟的停留时间不得明显小于首分钟。
         let mut jb = JitterBuffer::new(50);
+        let mut arrivals: std::collections::BTreeMap<u32, u64> = std::collections::BTreeMap::new();
         let mut early = Vec::with_capacity(6_000);
         let mut late = Vec::with_capacity(6_000);
         for i in 0..60_000u32 {
@@ -536,14 +606,20 @@ mod tests {
                 },
                 arrival,
             );
+            arrivals.insert(i, arrival);
             while let Some(packet) = jb.pop(arrival) {
-                let delay = arrival.saturating_sub(packet.pts_us);
+                let Some(&packet_arrival) = arrivals.get(&packet.seq) else {
+                    continue;
+                };
+                let hold = arrival.saturating_sub(packet_arrival);
                 if packet.seq < 6_000 {
-                    early.push(delay);
+                    early.push(hold);
                 } else if packet.seq >= 54_000 {
-                    late.push(delay);
+                    late.push(hold);
                 }
             }
+            let cutoff = i.saturating_sub(1_000);
+            arrivals.retain(|seq, _| *seq >= cutoff);
         }
         let p95 = |v: &mut Vec<u64>| {
             v.sort_unstable();
@@ -553,12 +629,12 @@ mod tests {
         let late_p95 = p95(&mut late);
         assert_eq!(jb.stats().dropped_late, 0, "连续流不得丢包");
         assert!(
-            late_p95 <= early_p95 + 20_000,
-            "排期延迟随时间漂移：early p95={early_p95} late p95={late_p95}"
+            late_p95 + 20_000 >= early_p95,
+            "缓冲停留时间随时间塌陷：early p95={early_p95} late p95={late_p95}"
         );
         assert!(
-            late_p95 <= (MAX_TARGET_MS as u64 + 200) * 1_000 + 20_000,
-            "排期延迟超出目标窗：p95={late_p95}"
+            late_p95 <= (u64::from(MAX_TARGET_MS) + 50) * 1_000,
+            "停留时间超出目标窗：p95={late_p95}"
         );
     }
 }
