@@ -40,4 +40,6 @@ docs/development/   构建、测试、发布
 
 - [测试与验证](testing.md)
 - [版本与发布](release.md)
+- [冻结检查清单](freeze-checklist.md)
 - [架构总览](../architecture/README.md)
+- [2.0 里程碑验收](../architecture/2.0-acceptance.md)

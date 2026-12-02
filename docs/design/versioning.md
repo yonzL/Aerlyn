@@ -6,13 +6,15 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 
 | 项目 | 值 |
 |---|---|
-| crate 版本 | `2.5.0` |
+| crate 版本 | `2.6.0` |
 | wire `proto_version` | `400` |
 | ALPN | `aerlyn/4` / `aerlyn/4-tcp` |
 | 冻结基线 | `v1.0.0` |
-| 当前协议标签 | 未打 tag（`v2.5.0` 待发布） |
+| 当前协议标签 | 未打 tag（`v2.6.0` 待发布） |
 
-2.5.0 韧性与可观测：传输硬门三位（`FEATURE_DATAGRAM`/`FEATURE_MTU1100`/`FEATURE_SINGLE_STREAM` = bit 50/51/52），TCP 降级清位不静默降级；`Ping`/`Pong` 的 `nonce` 与 15 s / 3 次的活性判定、入站 `Ping` 每秒 20 条限流回 `Bye{8}`；`ErrorInfo.stage`/`ErrorReply.stage` 阶段分类（超时必带）；宿主指标导出契约写进 `layering.md`（不进 wire）。wire 仍 `400`。
+2.6.0 一致性与冻结：需求/实现/验收三方对齐（新增 [`2.0-acceptance.md`](../architecture/2.0-acceptance.md) 的 M1–M7 表）、文档链接与模块文件自动检查（`tests/consistency_audit.rs`）、[冻结检查清单](../development/freeze-checklist.md)。wire 仍 `400`。
+
+2.5.0 韧性与可观测：传输硬门三位（`FEATURE_DATAGRAM`/`FEATURE_MTU1100`/`FEATURE_SINGLE_STREAM` = bit 50/51/52），TCP 降级清位不静默降级；`Ping`/`Pong` 的 `nonce` 与 15 s / 3 次的活性判定、入站 `Ping` 每秒 20 条限流回 `Bye{8}`；`ErrorInfo.stage`/`ErrorReply.stage` 阶段分类（超时必带）；宿主指标导出契约写进 `layering.md`（不进 wire）。
 
 2.4.0 媒体编码与恢复（经设计评审批准）：`FRAME_TAIL`（ch2 type=3）能力位 `FEATURE_FEC_TAIL`(58) 使短尾片可被校验片还原且帧长精确；`FEC_RS`（GF(256)/`0x11d`/Cauchy，`flags` bit2 + bit8–15，能力位 `FEATURE_FEC_RS`(59)）让每组可救 1–4 片；§6.5 改写为条件结构。两个能力位默认关闭，未协商时与 1.2.3 逐字节等同。wire 仍 `400`。
 
@@ -41,7 +43,7 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 ## 库版本与 wire 版本的关系
 
 ```text
-库版本 2.5.0  ──  package / API / 文档
+库版本 2.6.0  ──  package / API / 文档
 wire 400      ──  线格式 / 消息 ID / 字段
 ```
 
@@ -52,7 +54,7 @@ wire 400      ──  线格式 / 消息 ID / 字段
 - standalone 仓库：`git@github.com:yonzL/Aerlyn.git`。
 - 产品通过 Git tag 依赖，不通过本地路径：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.5.0" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.0" }
   ```
 - 发布新 tag 后，宿主更新依赖并刷新 `Cargo.lock`。
 - `v1.0.0` 是冻结基线，不重写历史；`2.0.0` 是当前协议版本（tag 待发布）。

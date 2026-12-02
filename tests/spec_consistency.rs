@@ -638,6 +638,8 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         "AW-REQ-088",
         "AW-REQ-089",
         "AW-REQ-090",
+        "AW-REQ-091",
+        "AW-REQ-092",
         "INV-01",
         "INV-02",
         "INV-03",

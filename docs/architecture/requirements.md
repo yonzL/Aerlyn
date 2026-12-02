@@ -236,3 +236,10 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 | AW-REQ-088 | `ErrorInfo.stage`/`ErrorReply.stage` 分类为 0–10；超时错误必须带 `stage`，映射以 §14 表与 `TimeoutPhase` 为准。 | `src/error.rs::stage`、`stage_for_phase`、`ErrorInfo::timeout` | `error.rs::stage_tests` |
 | AW-REQ-089 | 宿主指标导出契约写进 `layering.md`：字段白名单、单条 ≤ 64 KiB、禁止导出屏幕/剪贴板/SDP/地址/凭据，测试在宿主仓库。 | `docs/architecture/layering.md` | `spec_consistency::metrics_contract_stays_documented` |
 | AW-REQ-090 | 断线/弱网/半开连接、恢复失败回退各自有可执行用例；错误不得全部压成 `Io`。 | `tests/robustness.rs`、`machine.rs` | `tests/robustness.rs` |
+
+### 3.13 一致性与冻结（2.6.0）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-091 | 文档相对链接必须可解析、`lib.rs` 声明的模块必须有实现文件、需求 ID 唯一。 | `tests/consistency_audit.rs` | `every_relative_markdown_link_resolves`、`every_declared_module_has_a_source_file`、`requirement_ids_are_unique_and_numbered` |
+| AW-REQ-092 | 2.x 里程碑表 M1–M7 必须齐全且全绿，汇总计数与矩阵一致；冻结清单必须覆盖门禁/对齐/零漂移/文档/能力位/tag 六类检查。 | `docs/architecture/2.0-acceptance.md`、`docs/development/freeze-checklist.md` | `milestone_matrix_is_complete_and_green`、`freeze_checklist_exists_and_covers_the_release_steps` |

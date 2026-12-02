@@ -58,10 +58,11 @@ peer bytes
 
 ## 相关页面
 
-- [协议规范 2.5.0](protocol.md)
+- [协议规范 2.6.0](protocol.md)
 - [分层与传输边界](layering.md)
 - [多 viewer 预算基准](multi-viewer-budget.md)
 - [需求规格](requirements.md)
 - [实现状态（历史快照）](implementation-status.md)
 - [验收矩阵（历史快照）](acceptance-matrix.md)
+- [2.0 里程碑验收](2.0-acceptance.md)
 - [漂移审计（历史快照）](drift-audit.md)
