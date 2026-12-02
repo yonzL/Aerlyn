@@ -114,3 +114,12 @@ cargo doc --no-deps --offline
 - [x] 恢复路径的两侧责任写进规范 §4.3（主机 `restore_permissions`、客户端 `begin_new_session`）；
 - [x] 评审页新增「第二轮独立评审」小节，第一轮第 10 条的过宽表述已修正；
 - [x] annotated tag `v2.6.3`，不移动既有 tag。
+
+### v2.6.4（2026-12-02，第三轮独立评审）
+
+- [x] `cargo test --workspace --all-targets --all-features --offline` → 375 passed / 0 failed；
+- [x] clippy / fmt / doc 全绿；`consistency_audit` + `spec_consistency`（含 AW-REQ-106–110）全绿；
+- [x] 线上字节零变化（无新消息/能力位/错误码）；
+- [x] P1 的根因（锚点滑动把对端可控 `pts` 当排期基准）写进评审页与发布说明；修法是把上限从排期移到入队；
+- [x] 宿主侧 API 变化（`begin_resume` / `client_resume_with_result` / `restore_resume_with_permissions` / `take_ready`）逐条列进发布说明；
+- [x] annotated tag `v2.6.4`，不移动既有 tag。

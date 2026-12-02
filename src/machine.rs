@@ -131,6 +131,8 @@ pub struct SessionMachine {
     pub reference_invalidations: BTreeMap<u8, VecDeque<(u32, u32)>>,
     /// 入站 `Ping` 限流（2.5.0）。
     pub inbound_pings: crate::liveness::InboundPingLimiter,
+    /// 是否正在做一次恢复（`begin_resume` 置位）；`ResumeResult{ok:false}` 据此复位。
+    pub resuming: bool,
     /// 最近一次被拒绝的通道入学（2.6.1）；客户端可据此观测 `ChannelHello` 被拒。
     pub last_rejected: Option<crate::control::Rejected>,
     /// 主机侧要求 ChannelHello 携带的会话 token；`None` 表示不校验。
@@ -182,6 +184,7 @@ impl SessionMachine {
             local_caps: 0,
             reference_invalidations: BTreeMap::new(),
             inbound_pings: crate::liveness::InboundPingLimiter::default(),
+            resuming: false,
             last_rejected: None,
             channel_token: None,
             channel_token_issued_ms: 0,
@@ -427,6 +430,20 @@ impl SessionMachine {
         };
     }
 
+    /// 恢复会话并装载上一会话的权限视图（主机侧推荐入口）。
+    ///
+    /// `ResumeSnapshot` 不带权限；不装载就会退回新建 machine 的默认 `owner + ALL`，
+    /// 一个被降权的对端恢复后直接提权。把权限作为**必填参数**传入可以让「忘了」
+    /// 变少一个理由。
+    pub fn restore_resume_with_permissions(
+        &mut self,
+        snapshot: ResumeSnapshot,
+        permissions: crate::permission::PermissionState,
+    ) {
+        self.restore_resume(snapshot);
+        self.restore_permissions(permissions);
+    }
+
     /// 主机恢复时装载上一会话的权限视图。
     ///
     /// `restore_resume` 不携带权限（`ResumeSnapshot` 没有该字段），新建的机器只能是
@@ -435,13 +452,24 @@ impl SessionMachine {
         self.permissions = state;
     }
 
-    /// 开始一个新会话：权限与隐私副本全部复位（评审 B2）。
+    /// 标记「接下来要做一次恢复」，供 `ResumeResult{ok:false}` 决定是否复位。
     ///
-    /// 恢复失败回退完整握手、或宿主复用同一 `SessionMachine` 重连时必须调用，
+    /// 宿主在发 `Resume` 之前调用；收到 `ResumeResult{ok:true}` 时自动清除。
+    pub fn begin_resume(&mut self) {
+        self.resuming = true;
+    }
+
+    /// **客户端**开始一个新会话：权限与隐私副本全部复位（评审 B2）。
+    ///
+    /// 恢复失败回退完整手斡时必须调用（`handle` 在 `resuming` 时会自动调），
     /// 否则上一会话的 revision 会把新会话的合法快照全判成 stale。
+    ///
+    /// **主机不要调它**：它把权限置为 `unknown()`，主机随后会拒掉一切受门禁消息；
+    /// 主机侧新会话应当按角色重新授权（`change_permissions`）。
     pub fn begin_new_session(&mut self) {
         self.permissions.reset_for_new_session();
         self.privacy.reset();
+        self.resuming = false;
     }
 
     /// 应用一条 control 消息，返回需要立刻回发的消息。
@@ -888,16 +916,22 @@ impl SessionMachine {
             }
             ControlMessage::ResumeResult(r) => {
                 if !r.ok {
-                    // 恢复被拒：调用方将回退完整握手，先把上一会话的权限/隐私副本清干净。
-                    self.begin_new_session();
-                } else if let Err(info) = self.check_resume_permissions(r) {
+                    // 恢复被拒：只有「正在恢复」时才复位。否则一条重复/迟到的
+                    // `ResumeResult{ok:false}` 会把已经建立的新会话再清一次。
+                    if self.resuming {
+                        self.begin_new_session();
+                    }
+                } else {
+                    self.resuming = false;
                     // 权限门禁在状态机主路径上执行，不依赖调用方额外调用。
-                    let bye = crate::message::Bye {
-                        code: info.code,
-                        reason: "resume without a usable permission snapshot".into(),
-                    };
-                    replies.push(ControlMessage::Bye(bye));
-                    self.state = SessionState::Closing;
+                    if let Err(info) = self.check_resume_permissions(r) {
+                        let bye = crate::message::Bye {
+                            code: info.code,
+                            reason: "resume without a usable permission snapshot".into(),
+                        };
+                        replies.push(ControlMessage::Bye(bye));
+                        self.state = SessionState::Closing;
+                    }
                 }
             }
             ControlMessage::Ping(p) => {

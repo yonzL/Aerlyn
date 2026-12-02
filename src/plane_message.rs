@@ -265,6 +265,14 @@ mod tests {
             PlaneMessage::StreamEnd(end)
         );
 
+        // ch2 type=3：`FRAME_TAIL` 必须能从统一分发口解出来，否则宿主拿不到 tail_len。
+        let tail = crate::plane::FrameTail::new(7, 500);
+        let tail_id = type_id::video::FRAME_TAIL;
+        assert_eq!(
+            PlaneMessage::decode(&frame(CH_VIDEO, tail_id, tail.encode().to_vec())).unwrap(),
+            PlaneMessage::FrameTail(tail)
+        );
+
         let chunk = FileChunk {
             offset: 0,
             data: vec![1, 2, 3],

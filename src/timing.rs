@@ -61,8 +61,10 @@ impl RttEstimator {
 pub struct ClockBaseline {
     baseline_us: Option<i128>,
     last_adjust_ms: u64,
-    /// 连续被判定为离群的样本数；达到阈值就重锚。
+    /// 连续被判定为离群的样本数；达到阈值且处于引导期就重锚。
     outliers: u32,
+    /// 自上次重锚或建立基线以来见过的样本数。
+    samples_since_anchor: u32,
 }
 
 impl ClockBaseline {
@@ -75,6 +77,9 @@ impl ClockBaseline {
     pub const OUTLIER_US: i128 = 5_000_000;
     /// 连续这么多次离群就重锚到当前样本（防止首样本把基线钉死）。
     pub const OUTLIER_STREAK: u32 = 8;
+    /// 只允许在引导期（重锚后的前这么多条样本）内自恢复：
+    /// 否则对端只要持续发离群样本，就能把基线搬到任意位置（第三轮评审）。
+    pub const BOOTSTRAP_SAMPLES: u32 = 16;
 
     pub fn new() -> Self {
         Self::default()
@@ -91,6 +96,7 @@ impl ClockBaseline {
     /// the upward drift adjustment; the latency itself uses microseconds.
     pub fn observe(&mut self, recv_ts_us: u64, ts_us: u64, now_ms: u64) -> i128 {
         let delta = i128::from(recv_ts_us) - i128::from(ts_us);
+        self.samples_since_anchor = self.samples_since_anchor.saturating_add(1);
         match self.baseline_us {
             None => {
                 self.baseline_us = Some(delta);
@@ -102,7 +108,9 @@ impl ClockBaseline {
                     // 但连续离群说明基线本身可能已被首样本毒化（评审 C2）：
                     // 连续 OUTLIER_STREAK 次就重锚到当前样本。
                     self.outliers = self.outliers.saturating_add(1);
-                    if self.outliers >= Self::OUTLIER_STREAK {
+                    if self.outliers >= Self::OUTLIER_STREAK
+                        && self.samples_since_anchor <= Self::BOOTSTRAP_SAMPLES
+                    {
                         self.baseline_us = Some(delta);
                         self.last_adjust_ms = now_ms;
                         self.outliers = 0;

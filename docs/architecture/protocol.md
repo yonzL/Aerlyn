@@ -1,15 +1,15 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.6.3（wire 400）
+title: Aerlyn Wire 协议规范 2.6.4（wire 400）
 status: active
-version: 2.6.3
+version: 2.6.4
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.6.3
+# Aerlyn Wire 协议规范 2.6.4
 
 Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.6.1 的完整线格式与状态机规范；2.6.1 是评审修复补丁（3 RTT 握手、FEC 校验片上界与恢复系数、恢复期权限门禁、文件/通道 token 硬化），wire 仍 `400`；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
@@ -470,13 +470,15 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 每 `G` 个数据分片（默认 `G = 16`，即 `VIDEO_DATAGRAM_FEC_GROUP`）生成校验片。**`G` 写在校验片头的 `reserved` 字节里，接收方必须从该字节读取，不得假定为 16**；校验片的 `reserved ∉ 2…64` 或 `frag_index ≥ ceil(frag_count / G)` → 整报丢弃（组数含不足 `G` 片的尾组）。
 
-校验片：`flags` 置 `PARITY`，`frag_index = 组序号`（必须 `< ceil(frag_count / G)`），载荷为该组全部数据分片逐字节 XOR（组内片长不一致时按最长片对齐、缺位视为 0，因此 XOR 校验片载荷恒为 1080 B）。
+校验片：`flags` 置 `PARITY`，`frag_index = 组序号`（必须 `< ceil(frag_count / G)`），载荷为该组全部数据分片逐字节 XOR。
+不足 `G` 片的尾组按**缺位 0 补齐到 1080 B**（不是「按最长片对齐」：只装尾片的那一组只有 `tail_len` 字节，按最长片对齐会产出短校验片），因此校验片载荷**恒为 1080 B**。
+接收端为向后兼容会额外接受「只装尾片那组按 `tail_len` 宽发出的短校验片」，等价于高位补 0。
 
 恢复条件：某组内**恰好缺 1 片**，且该片不是帧尾槽位（除非该帧已声明 `FRAME_TAIL`，见下），可用校验片逐字节还原。缺 2 片及以上（RS 后端除外，见 §6.5.2）无法恢复，只能等重传或等 IDR。校验片自身丢失不影响正确性。
 
 #### 6.5.1 受保护范围（条件式，2.4.0 起）
 
-校验片载荷恒为 1080 B，因此它只能表达满长分片。是否保护尾组，取决于该帧有没有声明尾长：
+校验片载荷恒为 1080 B（只剩尾片的那组按缺位 0 补齐），因此它只能表达满长分片。是否保护尾组，取决于该帧有没有声明尾长：
 
 | 情形 | 尾组（`frag_count % G != 0`） | 含短尾片的满组 | 还原最后一槽 |
 |---|---|---|---|
@@ -770,8 +772,9 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 - `clock_skew_ppm` 用最小二乘拟合到达时刻与 `pts_us` 的斜率，供长时间播放的漂移补偿；
 - 统计字段：`received / played / dropped_late / duplicates / recovered_red / target_ms / max_jitter_ms / playout_delay_ms / clock_reanchors / clock_skew_ppm`。
 - **缓冲有界**：同时保留的包数 ≤ `MAX_JITTER_PACKETS = 512`（≈ 5.1 s 音频），超出丢最旧并计入 `dropped_late`；
-- **PTS 上限与锚点滑动**：单包相对**当前锚点**的 PTS 偏移超过 `MAX_PTS_SKEW_US`（5 分钟）且该包自身时间基健康（它的到达延迟与锚点的到达延迟相差不超过目标窗）时，把锚点前移到该包；否则按上限夹住。排期仍用 `saturating_add`。
-  这样连续播放超过 5 分钟不会因上限冻结 `due`（那会让抖动缓冲失效并开始丢包），畸形时间戳也仍然被夹住。
+- **时间戳合理性 + 跳队上限**：单包的 `pts_us` 与它自己的到达时刻相差超过 `MAX_PTS_SKEW_US`（5 分钟）时，该包在**入队前**就被丢弃并计入 `dropped_late`——既不参与排期，也不能推动任何锚点。排期 `due` 用 `due_base + (pts - first_pts)`（`saturating_add`，**不夹上限**）。
+  队头缺失时允许向前跳的最大距离是 `MAX_SEQ_JUMP`（256 包 ≈ 2.5 s）：更大的 `seq` 跳跃说明对端给出的序号不可信，或发生了长断流（后者交给空闲重锚），不得直接把播放头拖到未来。
+
 
 ---
 

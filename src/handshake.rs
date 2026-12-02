@@ -375,6 +375,20 @@ pub fn client_resume<C: MessageIo>(
     last_frame_id: u32,
     last_input_seq: u32,
 ) -> Result<Session, HandshakeError> {
+    client_resume_with_result(conn, session, last_frame_id, last_input_seq).map(|(s, _)| s)
+}
+
+/// 与 [`client_resume`] 相同，但把 `ResumeResult` 一起返回。
+///
+/// 恢复的权限门禁需要两端的 revision（本端的与对端广告的），而 `ResumeResult`
+/// 只会在本函数里被从流上读掉。宿主必须把返回的 `ResumeResult` 交给
+/// `SessionMachine::check_resume_permissions` 才能完成 §4.3 的完整判定。
+pub fn client_resume_with_result<C: MessageIo>(
+    conn: &mut C,
+    session: &Session,
+    last_frame_id: u32,
+    last_input_seq: u32,
+) -> Result<(Session, ResumeResult), HandshakeError> {
     let Some(ticket) = session.resume_ticket else {
         return Err(HandshakeError::Protocol("session has no resume ticket"));
     };
@@ -408,7 +422,7 @@ pub fn client_resume<C: MessageIo>(
     let mut resumed = session.clone();
     resumed.resume_ticket = result.ticket;
     resumed.permission_revision = result.permission_revision;
-    Ok(resumed)
+    Ok((resumed, result))
 }
 
 /// 服务端恢复路径：调用方提供上一会话快照；成功时必须换发新票。

@@ -6,11 +6,11 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 
 | 项目 | 值 |
 |---|---|
-| crate 版本 | `2.6.3` |
+| crate 版本 | `2.6.4` |
 | wire `proto_version` | `400` |
 | ALPN | `aerlyn/4` / `aerlyn/4-tcp` |
 | 冻结基线 | `v1.0.0` |
-| 当前协议标签 | `v2.6.3`（2026-12-02，评审修复补丁） |
+| 当前协议标签 | `v2.6.4`（2026-12-02，评审修复补丁） |
 
 2.6.1 是 [`code-review-2.6.0.md`](../architecture/code-review-2.6.0.md) 的 P1+P2 修复补丁：
 握手改为**验签后才发 Welcome**（3 RTT，凭证不再落到未认证对端）、DATAGRAM 校验片加上界并把 Cauchy 系数固定到 4 个槽位（消除内存/CPU 放大与静默坏帧）、恢复期权限门禁进入状态机主路径、文件任务表与通道 token 硬化。
@@ -51,7 +51,7 @@ wire 仍 `400`，但 **`FEC_RS` 的校验片字节变了**（`flags` 语义不�
 ## 库版本与 wire 版本的关系
 
 ```text
-库版本 2.6.3  ──  package / API / 文档
+库版本 2.6.4  ──  package / API / 文档
 wire 400      ──  线格式 / 消息 ID / 字段
 ```
 
@@ -62,7 +62,7 @@ wire 400      ──  线格式 / 消息 ID / 字段
 - standalone 仓库：`git@github.com:yonzL/Aerlyn.git`。
 - 产品通过 Git tag 依赖，不通过本地路径：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.3" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.4" }
   ```
 - 发布新 tag 后，宿主更新依赖并刷新 `Cargo.lock`。
 - `v1.0.0` 是冻结基线，不重写历史；`2.0.0` 是当前协议版本（tag 待发布）。

@@ -271,3 +271,13 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 | AW-REQ-103 | `FEC_RS` 的 Cauchy 系数是固定列号（`y_j = 4 + j`），不得按收到的片数反推 `m`；尾组校验片恒为 1080 B 并接受 2.6.2 的短形式；`tail_len` 在写状态前比对且不符即丢帧；RS 与 XOR 同槽位不冲突。 | `src/fec.rs::RS_PARITY_SLOTS`、`video_datagram.rs` 的 `shard_len_acceptable`/`push`/`set_tail` | `src/video_datagram.rs::round2_fix_tests`（4 个） |
 | AW-REQ-104 | 音频锚点必须在 PTS 偏移超过 `MAX_PTS_SKEW_US` 且样本健康时前移，连续播放超过 5 分钟不得让排期失效；`ClockBaseline` 连续 8 条离群必须自动重锚。 | `src/audio.rs::push`、`src/timing.rs` | `audio::tests::ten_minute_playout_delay_stays_bounded`、`tests/review_fixes.rs::review_11_*` |
 | AW-REQ-105 | `hdr_len` 必须严格等于 `36 + 8*rect_count`；`PlaneMessage` 必须能解码 ch2 `FRAME_TAIL`；窗口算式的所有除法都走 `effective_block`。 | `src/media.rs::decode_any`、`src/plane_message.rs`、`src/transfer.rs` | `media::tests::extra_header_bytes_are_rejected`、`tests/review_fixes.rs::review_c3_*` |
+
+### 3.17 第三轮评审修复（2.6.4）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-106 | 音频时间戳必须按「与自身到达时刻的偏离」判定可信度并**入队前**丢弃畸形包；排期不夹上限；队头缺失的跳队距离 ≤ `MAX_SEQ_JUMP`。 | `src/audio.rs::push`/`pop` | `tests/review_fixes.rs::review_r3_audio_*`、`review_r3_seq_jump_is_bounded` |
+| AW-REQ-107 | 抖动/漂移估计器使用独立于播放锚点的原点，锚点变动不得污染 `clock_skew_ppm`/`target_ms`。 | `src/audio.rs` 的 `est_*`、`audio.rs` 10 分钟排期测试 | `audio::tests::ten_minute_playout_delay_stays_bounded` |
+| AW-REQ-108 | `ClockBaseline` 的自动重锚只允许发生在引导期（重锚后前 `BOOTSTRAP_SAMPLES` 条），之后连续离群不得搬动基线。 | `src/timing.rs` | `tests/review_fixes.rs::review_11_*` |
+| AW-REQ-109 | `set_tail` 期间补齐的帧必须可取出（`take_ready`）；尾长不符丢弃时保留声明，重传仍被拦下；每帧校验片上限含 XOR 槽位（`4+1`）。 | `src/video_datagram.rs` | `round3_fix_tests`（2 个）、`round3_width_tests`（1 个） |
+| AW-REQ-110 | 恢复必须由 `begin_resume()` 显式开启；杂散 `ResumeResult{ok:false}` 不得清掉已建立的会话；主机侧提供 `restore_resume_with_permissions()`；客户端提供 `client_resume_with_result()` 以便跑完整权限门禁。 | `src/machine.rs`、`src/handshake.rs` | `tests/review_fixes.rs::review_r3_stray_resume_result_*`、`review_b2_*` |

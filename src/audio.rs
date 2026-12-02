@@ -57,6 +57,9 @@ pub struct JitterBuffer {
     jitter_ms: f64,
     first_arrival_us: Option<u64>,
     first_pts_us: Option<u64>,
+    /// 估计器（最小二乘 / 抖动）的原点，与播放锚点解耦。
+    est_arr_us: Option<u64>,
+    est_pts_us: Option<u64>,
     last_arrival_us: Option<u64>,
     clock_skew: f64,
     skew_n: u64,
@@ -85,6 +88,8 @@ impl JitterBuffer {
             jitter_ms: 0.0,
             first_arrival_us: None,
             first_pts_us: None,
+            est_arr_us: None,
+            est_pts_us: None,
             last_arrival_us: None,
             clock_skew: 0.0,
             skew_n: 0,
@@ -112,6 +117,8 @@ impl JitterBuffer {
             jitter_ms: 0.0,
             first_arrival_us: None,
             first_pts_us: None,
+            est_arr_us: None,
+            est_pts_us: None,
             last_arrival_us: None,
             clock_skew: 0.0,
             skew_n: 0,
@@ -153,6 +160,9 @@ impl JitterBuffer {
             self.first_arrival_us = None;
             self.first_pts_us = None;
         }
+        // 估计器原点也一并重来（下一个包会重新打点）。
+        self.est_arr_us = None;
+        self.est_pts_us = None;
         self.jitter_ms = 0.0;
         self.clock_skew = 0.0;
         self.skew_n = 0;
@@ -188,26 +198,24 @@ impl JitterBuffer {
             return;
         }
 
-        // 锚点滑动：连续音频流的 `pts` 会一直远离会话首包，若只靠
-        // `MAX_PTS_SKEW_US` 硬夹，播满 5 分钟后 `due` 就冻结在 300 s 处、
-        // 排期失效（评审 C1）。只要该包自身的时间基健康就把锚点前移到它。
-        if let (Some(first_pts), Some(first_arrival)) = (self.first_pts_us, self.first_arrival_us) {
-            let skew = packet.pts_us.saturating_sub(first_pts);
-            if skew > MAX_PTS_SKEW_US {
-                let base_delay = first_arrival.saturating_sub(first_pts);
-                let pack_delay = arrival_us.saturating_sub(packet.pts_us);
-                let drift = base_delay.abs_diff(pack_delay);
-                if drift <= u64::from(self.max_target_ms) * 1_000 {
-                    self.first_pts_us = Some(packet.pts_us);
-                    self.first_arrival_us = Some(arrival_us);
-                }
-            }
+        // 时间戳合理性：`pts` 与到达时刻相差超过 5 分钟就是坏数据，直接丢弃。
+        // 以前是「夹到 300 s」参与排期，结果是连续播放 5 分钟后排期冻结；
+        // 而把上限拿掉又让一个巨型 pts 把播发头拖到未来（第三轮评审 P1/C1）。
+        if packet.pts_us.abs_diff(arrival_us) > MAX_PTS_SKEW_US {
+            self.stats.dropped_late += 1;
+            return;
         }
 
+        // 估计器（最小二乘 / 抖动 EWMA）用自己的原点，不跟播放锚点走：
+        // 两者一旦耦合，丢包/重锚时拟合会被撕成跨断点的数据。
+        if self.est_pts_us.is_none() {
+            self.est_pts_us = Some(packet.pts_us);
+            self.est_arr_us = Some(arrival_us);
+        }
         let rel_pts = packet
             .pts_us
-            .saturating_sub(self.first_pts_us.unwrap_or(packet.pts_us));
-        let rel_arr = arrival_us.saturating_sub(self.first_arrival_us.unwrap_or(arrival_us));
+            .saturating_sub(self.est_pts_us.unwrap_or(packet.pts_us));
+        let rel_arr = arrival_us.saturating_sub(self.est_arr_us.unwrap_or(arrival_us));
         // 用到达时间对 RTP 时间戳做最小二乘拟合，估计持续时钟偏斜（ppm）。
         // 只对单调时间戳采样；抖动通过拟合平均掉，避免把单包抖动当成漂移。
         let x = rel_pts as f64;
@@ -269,11 +277,7 @@ impl JitterBuffer {
             // `pts_us` 来自对端且无上限：普通加法会在 debug 溢出 panic、
             // release 回绕成错误时序（评审 9）。同时给相对时间戳加一个合理上限，
             // 避免单个畸形 PTS 把播放时间推到无限远。
-            let skew_us = entry
-                .packet
-                .pts_us
-                .saturating_sub(first_pts)
-                .min(MAX_PTS_SKEW_US);
+            let skew_us = entry.packet.pts_us.saturating_sub(first_pts);
             let due = due_base.saturating_add(skew_us);
             if now_us >= due {
                 let entry = self.packets.remove(&next).unwrap();
@@ -292,6 +296,12 @@ impl JitterBuffer {
             return None;
         }
         let first = *self.packets.keys().next()?;
+        // 跳队必须有上限：否则对端把 `seq` 写大就能把播放头拖到未来，
+        // 之后所有合法包都命中 `seq < next_seq` 被当作重复丢掉（第三轮评审 P1）。
+        // 真的大断流由空闲重锚（`reanchor()`）处理，不靠跳队。
+        if first.wrapping_sub(next) > MAX_SEQ_JUMP {
+            return None;
+        }
         self.stats.dropped_late += 1;
         self.next_seq = Some(first);
         let entry = self.packets.remove(&first)?;
@@ -389,11 +399,19 @@ impl AudioRed {
 /// （48 kHz / 10 ms / 2 ch / Opus 典型包），远大于任何合法的目标延迟。
 pub const MAX_JITTER_PACKETS: usize = 512;
 
-/// 单个包的 PTS 相对首包允许的最大偏移（5 分钟）。
+/// 单个包的时间戳与它自己的到达时刻允许相差的最大值（5 分钟）。
 ///
-/// 超过它说明时间戳不可信（错端/伪造），播放时间按这个上限算，而不是让
-/// `due` 撒到无穷远，把该包永久卡在队头。
+/// 超出说明 `pts` 不可信（错端/伪造）：这种包在 `push` 阶段就被丢弃、计入
+/// `dropped_late`，不参与排期。以前是把它夹到上限参与排期，结果是连续播放
+/// 5 分钟后排期冻结；而完全不管又让一个巨型 pts 把播放头拖到未来。
 pub const MAX_PTS_SKEW_US: u64 = 300_000_000;
+
+/// 队头缺失时允许向前跳的最大 seq 距离（256 包 ≈ 2.5 s）。
+///
+/// 超过它说明对端给的 `seq` 不可信或发生了长断流；前者必须拒绝，
+/// 后者交给空闲重锚（`reanchor()`），而不是让播放头直接跳到未来。
+pub const MAX_SEQ_JUMP: u32 = 256;
+
 #[cfg(test)]
 mod tests {
     use super::*;

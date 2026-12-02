@@ -19,11 +19,12 @@
 | `2.6.0` | 历史（tag `v2.6.0`，2026-12-02） | 一致性与冻结：2.x 里程碑验收表、文档链接/模块文件自动检查、冻结检查清单；含 2.4.0 的自适应冗余率；wire 仍 `400` |
 | `2.6.1` | 历史 | 评审 P1+P2：握手改 3 RTT（验签后才发 Welcome）、FEC 校验片上界与固定槽位系数、恢复期权限门禁、文件任务表与通道 token 硬化；`FEC_RS` 校验片字节变更 |
 | `2.6.2` | 历史 | 评审 P3/P4：credit 夹取与块对齐、音频缓冲上限与 PTS 上限、时钟基线离群与重锚、窗口配置除零守卫、通道号判据统一、compile_fail target 可覆盖；线上字节零变化 |
-| `2.6.3` | 当前（评审修复补丁） | 第二轮评审 15 条：恢复期权限两侧责任、新会话 revision 复位、`clock_ms()` 统一、`FEC_RS` 系数与尾组宽度对齐规范、音频锚点滑动、`hdr_len` 严格相等 |
+| `2.6.3` | 历史 | 第二轮评审 15 条：恢复期权限两侧责任、新会话 revision 复位、`clock_ms()` 统一、`FEC_RS` 系数与尾组宽度对齐规范、音频锚点滑动、`hdr_len` 严格相等 |
+| `2.6.4` | 当前（评审修复补丁） | 第三轮评审 12 条：音频一个包永久静音（P1）、估计器解耦、时钟引导期重锚、`set_tail` 交付与尾长声明保留、跳队上限、恢复期两侧 API |
 | wire `400` | 当前 | 1.x 线格式；1.x 不协商 |
 
 逐版发布说明（面向集成方，也用做 GitHub Release 正文）见 [发布说明目录](release-notes/README.md)：
-最新为 [v2.6.3](release-notes/v2.6.3.md)。
+最新为 [v2.6.4](release-notes/v2.6.4.md)。
 
 ## 发布前检查
 
@@ -47,7 +48,7 @@ cargo doc --no-deps
 - standalone 仓库只保留当前需要的 tag；历史 0.x tag 不迁入。
 - 产品通过 Git tag 依赖：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.3" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.4" }
   ```
 - 发布后由宿主刷新 `Cargo.lock`。
 

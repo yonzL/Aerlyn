@@ -653,6 +653,11 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         "AW-REQ-103",
         "AW-REQ-104",
         "AW-REQ-105",
+        "AW-REQ-106",
+        "AW-REQ-107",
+        "AW-REQ-108",
+        "AW-REQ-109",
+        "AW-REQ-110",
         "INV-01",
         "INV-02",
         "INV-03",
@@ -931,6 +936,8 @@ fn patch_bound_constants_match_spec() {
     // 每帧校验片硬上限
     assert_eq!(
         aerlyn_wire::MAX_PARITY_SHARDS_PER_FRAME,
-        512 * aerlyn_wire::MAX_RS_PARITY
+        512 * (aerlyn_wire::MAX_RS_PARITY + 1),
+        "每组 4 个 RS 槽位 + 1 个 XOR 槽位"
     );
+    assert_eq!(aerlyn_wire::MAX_SEQ_JUMP, 256);
 }

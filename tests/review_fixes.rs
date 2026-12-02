@@ -490,6 +490,8 @@ fn review_b2_failed_resume_allows_a_new_session() {
     assert_eq!(client.permissions.revision(), 5);
 
     // 恢复被拒 → 调用方回退完整握手，新会话的 revision 从 1 起。
+    // （2.6.4 起：只有 begin_resume() 之后的 ResumeResult 才会触发复位）
+    client.begin_resume();
     let mut denied = aerlyn_wire::ResumeResult::default();
     denied.ok = false;
     denied.session_id = 7;
@@ -608,4 +610,111 @@ fn review_c3_small_block_sizes_stay_consistent() {
             "resume_at 不得除零（block={block}）"
         );
     }
+}
+
+// ---- 第三轮评审（2026-12-02，2.6.4）----
+
+#[test]
+fn review_r3_stray_resume_result_cannot_wipe_a_live_session() {
+    let mut client = SessionMachine::new(Side::Client, Role::Monitor);
+    client
+        .handle(&ControlMessage::PermissionChanged(PermissionChanged::new(
+            5,
+            0,
+            SessionRole::Controller.id(),
+            0,
+            permission::ALL,
+        )))
+        .unwrap();
+    assert!(client.input_allowed());
+
+    // 没有 begin_resume()：迟到/重复的 ok:false 不得清掉已建立的会话。
+    let mut stray = aerlyn_wire::ResumeResult::default();
+    stray.ok = false;
+    stray.session_id = 7;
+    client.handle(&ControlMessage::ResumeResult(stray)).unwrap();
+    assert_eq!(client.permissions.revision(), 5);
+    assert!(
+        client.input_allowed(),
+        "评审 R3：杂散 ResumeResult 不得清会话"
+    );
+}
+
+#[test]
+fn review_r3_audio_rejects_absurd_pts_and_keeps_playing() {
+    use aerlyn_wire::{AudioPacket, JitterBuffer, MAX_PTS_SKEW_US};
+    let mut jb = JitterBuffer::new(50);
+    let mut last = None;
+    for i in 0..300u32 {
+        let pts = u64::from(i) * 10_000;
+        jb.push(
+            AudioPacket {
+                seq: i,
+                pts_us: pts,
+                data: vec![0; 4],
+            },
+            pts + 50_000,
+        );
+        while let Some(p) = jb.pop(pts + 450_000) {
+            last = Some(p.seq);
+        }
+    }
+    // 巨型 pts 的攻击包必须被丢弃，不得推动播放头。
+    let before = jb.stats().dropped_late;
+    jb.push(
+        AudioPacket {
+            seq: 9000,
+            pts_us: 300_000_000 + MAX_PTS_SKEW_US * 2,
+            data: vec![0; 4],
+        },
+        3_050_000,
+    );
+    assert!(
+        jb.stats().dropped_late > before,
+        "评审 R3：畸形 PTS 必须被丢弃"
+    );
+    for i in 300..600u32 {
+        let pts = u64::from(i) * 10_000;
+        jb.push(
+            AudioPacket {
+                seq: i,
+                pts_us: pts,
+                data: vec![0; 4],
+            },
+            pts + 50_000,
+        );
+        while let Some(p) = jb.pop(pts + 450_000) {
+            last = Some(p.seq);
+        }
+    }
+    assert!(
+        last.is_some_and(|seq| seq >= 590),
+        "评审 R3：攻击包之后合法流必须继续播放，last={last:?}"
+    );
+    assert_eq!(jb.stats().clock_skew_ppm, 0, "无漂移的流不得报假 ppm");
+}
+
+#[test]
+fn review_r3_seq_jump_is_bounded() {
+    use aerlyn_wire::{AudioPacket, JitterBuffer, MAX_SEQ_JUMP};
+    let mut jb = JitterBuffer::new(50);
+    jb.push(
+        AudioPacket {
+            seq: 0,
+            pts_us: 0,
+            data: vec![0; 4],
+        },
+        0,
+    );
+    assert!(jb.pop(1_000_000).is_some(), "首包应可播放");
+    // 队头缺失 + 远方 seq：不得把播放头拖过去。
+    jb.push(
+        AudioPacket {
+            seq: MAX_SEQ_JUMP + 10,
+            pts_us: 100_000,
+            data: vec![0; 4],
+        },
+        100_000,
+    );
+    assert_eq!(jb.pop(10_000_000), None, "评审 R3：跳队必须有上限");
 }

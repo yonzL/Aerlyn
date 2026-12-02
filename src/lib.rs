@@ -60,7 +60,7 @@ pub use adaptive::{
 pub use audio::{
     AudioPacket, AudioRed, JitterBuffer, JitterStats, AUDIO_FRAME_MS, AUDIO_RATE,
     DEFAULT_TARGET_MS, MAX_JITTER_PACKETS, MAX_PTS_SKEW_US, MAX_RED_PACKETS, MAX_RED_PAYLOAD,
-    MAX_TARGET_MS, MIN_TARGET_MS,
+    MAX_SEQ_JUMP, MAX_TARGET_MS, MIN_TARGET_MS,
 };
 pub use capabilities::{CodecAbility, PreferCodec, SupportedDecoding, SupportedEncoding};
 pub use caps::{
