@@ -21,7 +21,7 @@
 ## 冻结状态
 
 - `2.6.0` 是 2.x 的功能完成点：M1–M7 全绿，`cargo test` / `clippy` / `fmt` / `doc` 全绿，wire 仍 `400`。
-- **未打 tag**：发布前需按 [冻结检查清单](development/freeze-checklist.md) 逐项勾选，并由维护者明确批准（清单 §7）。
+- **已冻结**：2026-12-02 按 [冻结检查清单](development/freeze-checklist.md) 签署并打 annotated tag `v2.6.0`；逐项结果记录在该页「签署记录」。
 - 冻结后只接受 patch（文档修正或明确 bug），新能力进下一里程碑。
 
 ## 维护中

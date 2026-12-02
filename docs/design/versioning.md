@@ -10,9 +10,9 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 | wire `proto_version` | `400` |
 | ALPN | `aerlyn/4` / `aerlyn/4-tcp` |
 | 冻结基线 | `v1.0.0` |
-| 当前协议标签 | 未打 tag（`v2.6.0` 待发布） |
+| 当前协议标签 | `v2.6.0`（2026-12-02，已冻结） |
 
-2.6.0 一致性与冻结：需求/实现/验收三方对齐（新增 [`2.0-acceptance.md`](../architecture/2.0-acceptance.md) 的 M1–M7 表）、文档链接与模块文件自动检查（`tests/consistency_audit.rs`）、[冻结检查清单](../development/freeze-checklist.md)。wire 仍 `400`。
+2.6.0 一致性与冻结：需求/实现/验收三方对齐（新增 [`2.0-acceptance.md`](../architecture/2.0-acceptance.md) 的 M1–M7 表）、文档链接与模块文件自动检查（`tests/consistency_audit.rs`）、[冻结检查清单](../development/freeze-checklist.md)。wire 仍 `400`。2.4.0 的 RS 后端在其上补了 `NetReport.loss_ppm` 驱动的自适应冗余率（见 [2.4 决策记录](2.4-fec-decisions.md)）。
 
 2.5.0 韧性与可观测：传输硬门三位（`FEATURE_DATAGRAM`/`FEATURE_MTU1100`/`FEATURE_SINGLE_STREAM` = bit 50/51/52），TCP 降级清位不静默降级；`Ping`/`Pong` 的 `nonce` 与 15 s / 3 次的活性判定、入站 `Ping` 每秒 20 条限流回 `Bye{8}`；`ErrorInfo.stage`/`ErrorReply.stage` 阶段分类（超时必带）；宿主指标导出契约写进 `layering.md`（不进 wire）。
 

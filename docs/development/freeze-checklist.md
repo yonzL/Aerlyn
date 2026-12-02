@@ -55,3 +55,30 @@ cargo doc --no-deps --offline
 
 - [ ] 维护者逐项勾选后在 `docs/roadmap.md` 标记该版本为「已冻结」；
 - [ ] 冻结后只接受 patch（文档修正或明确 bug），新能力进下一里程碑。
+
+## 签署记录
+
+签署日期：2026-12-02。签署人：维护者（yonzL），经用户当次批准。
+
+### 逐项结果
+
+| 节 | 检查 | 结果 |
+|---|---|---|
+| §1 | `cargo test --workspace --all-targets --all-features --offline` | 341 passed / 0 failed（lib 266 + 15 个集成测试二进制） |
+| §1 | `cargo clippy --workspace --all-targets --all-features --offline -- -D warnings` | 通过 |
+| §1 | `cargo fmt --check` | clean |
+| §1 | `cargo doc --no-deps --offline` | 通过 |
+| §1 | `tests/compile_fail_check.rs` | 3 份样例按预期失败（E0004 / E0639 / E0027） |
+| §2 | 需求 / 实现 / 验收三方对齐 | `spec_consistency` 11 项 + `consistency_audit` 5 项全绿；M1–M7 全绿 |
+| §3 | `proto_version` / ALPN | `400` / `aerlyn/4` / `aerlyn/4-tcp`，与 v1.2.3 相同 |
+| §3 | 固定头与字段号零漂移 | `src/media.rs`、`src/channel.rs` 相对 `v1.2.3` 无差异；36 B 媒体头与 20 B DATAGRAM 头的编码布局逐字节比对相同；A 清单类型无字段被删除或改名；1.2.3 的错误码数值无变化 |
+| §3 | `golden_bytes` | 全绿（含 `FRAME_TAIL` 与 RS 校验片头快照） |
+| §4 | 文档与链接 | `consistency_audit` 全绿（docs 下相对链接全部可解析、模块文件齐全、需求 ID 唯一） |
+| §5 | 能力位四处同步 / 错误码 | `contract_sync` 6 项全绿；位号唯一；`52` 仍为空洞；`ErrorCode::ALL` 35 项与 §13 一致 |
+| §6 | 版本号一致 | `Cargo.toml` / `aerlyn-contract/Cargo.toml` / `Cargo.lock` / `protocol.md` 标题 / `versioning.md` 均为 `2.6.0` |
+| §6 | tag | annotated `v2.6.0`，指向本签署提交 |
+
+### 签署
+
+- [x] 维护者逐项勾选后已在 `docs/roadmap.md` 标记该版本为「已冻结」；
+- [x] 冻结后只接受 patch（文档修正或明确 bug），新能力进下一里程碑。
