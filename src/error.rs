@@ -42,6 +42,8 @@ pub enum ErrorCode {
     HostFingerprintMismatch = 11,
     SignatureInvalid = 12,
     TokenInvalid = 13,
+    /// 同一凭证/来源连续失败，进入冷却；必带 `retry_after_ms`（2.1.0）。
+    TooManyAttempts = 14,
     SessionTakenOver = 20,
     ResumeExpired = 21,
     FileTooLarge = 30,
@@ -85,6 +87,7 @@ impl ErrorCode {
             Self::HostFingerprintMismatch => "HostFingerprintMismatch",
             Self::SignatureInvalid => "SignatureInvalid",
             Self::TokenInvalid => "TokenInvalid",
+            Self::TooManyAttempts => "TooManyAttempts",
             Self::SessionTakenOver => "SessionTakenOver",
             Self::ResumeExpired => "ResumeExpired",
             Self::FileTooLarge => "FileTooLarge",
@@ -126,6 +129,7 @@ impl ErrorCode {
             | Self::UnsupportedCapability
             | Self::Unauthorized
             | Self::PolicyDenied
+            | Self::TooManyAttempts
             | Self::UnknownKey
             | Self::DiskFull
             | Self::ShaMismatch
@@ -141,7 +145,7 @@ impl ErrorCode {
         Self::ALL.iter().copied().find(|c| c.code() == code)
     }
 
-    pub const ALL: [ErrorCode; 33] = [
+    pub const ALL: [ErrorCode; 34] = [
         ErrorCode::Unspecified,
         ErrorCode::UnsupportedVersion,
         ErrorCode::UnsupportedCapability,
@@ -156,6 +160,7 @@ impl ErrorCode {
         ErrorCode::HostFingerprintMismatch,
         ErrorCode::SignatureInvalid,
         ErrorCode::TokenInvalid,
+        ErrorCode::TooManyAttempts,
         ErrorCode::SessionTakenOver,
         ErrorCode::ResumeExpired,
         ErrorCode::FileTooLarge,

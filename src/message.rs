@@ -13,9 +13,10 @@ use crate::control::{
     AudioStart, AudioStop, ChannelHello, ChannelWelcome, ClipAccept, ClipDone, ClipOffer, ClipPull,
     ControlOwner, DisplayChanged, DisplayList, ErrorReply, FileAccept, FileCancel, FileDelete,
     FileDone, FileErrorInfo, FileGet, FileList, FileListing, FileMeta, FileMkdir, FileOffer,
-    FileRename, HostStats, InputConfig, InputState, InputStatus, OkReply, Ping, PlanePriorities,
-    Pong, PreviewSubscription, PrivacyState, Rejected, RequestKeyframe, Resume, ResumeResult,
-    ResumeTicket, Saved, Screenshot, SendCad, SessionEnded, SessionInfo, ShareRequest, VideoStop,
+    FileRename, HostStats, InputConfig, InputState, InputStatus, OkReply, PermissionChanged, Ping,
+    PlanePriorities, Pong, PreviewSubscription, PrivacyState, Rejected, RequestKeyframe, Resume,
+    ResumeResult, ResumeTicket, Saved, Screenshot, SendCad, SessionEnded, SessionInfo,
+    ShareRequest, VideoStop,
 };
 use crate::data::InputError;
 use crate::ext::Extension;
@@ -396,6 +397,7 @@ pub enum ControlMessage {
     ControlOwner(ControlOwner),
     PrivacyState(PrivacyState),
     PreviewSubscription(PreviewSubscription),
+    PermissionChanged(PermissionChanged),
     ShareRequest(ShareRequest),
     HostStats(HostStats),
     Ping(Ping),
@@ -423,6 +425,7 @@ control_dispatch! {
     ClipPull => ClipPull,
     CodecConfig => CodecConfig,
     ControlOwner => ControlOwner,
+    PermissionChanged => PermissionChanged,
     PrivacyState => PrivacyState,
     PreviewSubscription => PreviewSubscription,
     DecodeError => DecodeError,
@@ -825,6 +828,7 @@ mod tests {
                     exp_ms: 1_700_000_300_000,
                 }),
                 session_id: 42,
+                permission_revision: 1,
             }),
             ControlMessage::ChannelHello(ChannelHello {
                 channel: 3,

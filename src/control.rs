@@ -528,7 +528,7 @@ pub struct Resume {
 }
 
 /// `Resume` 的答复；失败时客户端回完整 `Hello`。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[non_exhaustive]
 pub struct ResumeResult {
     pub ok: bool,
@@ -540,6 +540,10 @@ pub struct ResumeResult {
     pub ticket: Option<ResumeTicket>,
     #[serde(default)]
     pub session_id: u64,
+    /// 恢复时主机必须回报当前权限 revision；客户端在 `0` 或落后时用
+    /// `Bye{3}` 拒绝恢复（2.1.0）。
+    #[serde(default)]
+    pub permission_revision: u64,
 }
 
 /// client 发起流的通道入学首消息。
@@ -690,6 +694,48 @@ impl PreviewSubscription {
         }
         if self.quality > PREVIEW_QUALITY_MAX {
             return Err("preview quality out of range");
+        }
+        Ok(())
+    }
+}
+
+/// Host-authoritative permission change (H→C, 2.1.0).
+///
+/// `revision` must strictly increase; a receiver that already holds the same or a
+/// newer revision ignores the message instead of rolling back. `before` is the
+/// sender's view of the previous set, so a receiver whose view differs rejects the
+/// change as drift instead of silently adopting a broken baseline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
+pub struct PermissionChanged {
+    pub revision: u64,
+    /// 触发变更的主体；`0` 表示主机本地策略。
+    pub actor: u64,
+    /// `SessionRole` 的线上值：0 owner / 1 controller / 2 viewer。
+    pub role: u8,
+    #[serde(default)]
+    pub before: u16,
+    pub after: u16,
+}
+
+impl PermissionChanged {
+    pub fn new(revision: u64, actor: u64, role: u8, before: u16, after: u16) -> Self {
+        Self {
+            revision,
+            actor,
+            role,
+            before,
+            after,
+        }
+    }
+
+    /// 线格式校验：角色已知、`after` 非空（没有任何权限的会话没有意义）。
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if crate::permission::SessionRole::from_id(self.role).is_none() {
+            return Err("unknown session role");
+        }
+        if self.after == 0 {
+            return Err("PermissionChanged.after must grant at least one permission");
         }
         Ok(())
     }

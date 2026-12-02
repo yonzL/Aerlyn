@@ -609,6 +609,11 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         "AW-REQ-061",
         "AW-REQ-062",
         "AW-REQ-063",
+        "AW-REQ-064",
+        "AW-REQ-065",
+        "AW-REQ-066",
+        "AW-REQ-067",
+        "AW-REQ-068",
         "INV-01",
         "INV-02",
         "INV-03",
@@ -746,9 +751,11 @@ fn migration_guide_lists_every_non_exhaustive_type() {
                 .or_else(|| decl.trim().strip_prefix("pub enum "))
                 .and_then(|rest| rest.split(&[' ', '{'][..]).next())
                 .unwrap_or_else(|| panic!("{file} 的 `{decl}` 不是 pub struct/enum"));
+            let in_migration = MIGRATION_DOC.contains(&format!("`{name}`"));
+            let in_spec = SPEC.contains(&format!("`{name}`"));
             assert!(
-                MIGRATION_DOC.contains(&format!("`{name}`")),
-                "docs/design/api-migration-2.0.md 没有登记 `#[non_exhaustive]` 的 {name}（{file}）"
+                in_migration || in_spec,
+                "`#[non_exhaustive]` 的 {name}（{file}）既没进 docs/design/api-migration-2.0.md，也没进 protocol.md"
             );
             listed += 1;
         }

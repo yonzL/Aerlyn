@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::control::{FileOffer, HostStats, PlanePriorities, Pong, PreviewSubscription, Resume};
 use crate::message::ControlMessage;
+use crate::permission::{
+    bits as permission, AuditEvent, AuditLog, PermissionSet, PermissionState, SessionRole,
+};
 use crate::privacy::PrivacyTracker;
 use crate::session::{Role, SessionState};
 use crate::timing::RttEstimator;
@@ -100,6 +103,10 @@ pub struct SessionMachine {
     pub control_owner: Option<u64>,
     /// Host-authoritative privacy state, monotonically applied on the client.
     pub privacy: PrivacyTracker,
+    /// Host-authoritative permission view (2.1.0).
+    pub permissions: PermissionState,
+    /// 权限变更与控制权转移的审计记录（有界）。
+    pub audit: AuditLog,
     /// Latest preview request per viewer, for the host application to accept/reject.
     pub preview_subscriptions: BTreeMap<u64, PreviewSubscription>,
     /// 主机侧要求 ChannelHello 携带的会话 token；`None` 表示不校验。
@@ -135,6 +142,11 @@ impl SessionMachine {
             last_session_info: None,
             control_owner: None,
             privacy: PrivacyTracker::new(),
+            permissions: match side {
+                Side::Host => PermissionState::owner(),
+                Side::Client => PermissionState::unknown(),
+            },
+            audit: AuditLog::new(),
             preview_subscriptions: BTreeMap::new(),
             channel_token: None,
             channel_token_issued_ms: 0,
@@ -177,6 +189,74 @@ impl SessionMachine {
     /// Record a locally measured control RTT sample.
     pub fn sample_rtt(&mut self, rtt_ms: u32) {
         self.rtt.sample(rtt_ms);
+    }
+
+    /// 本端是否已收到权限快照；客户端在收到快照前不得注入输入。
+    pub fn input_allowed(&self) -> bool {
+        self.permissions.allows(permission::INPUT)
+    }
+
+    /// 注入前的判定入口：拒绝时回 `Error{3 Unauthorized}` 的载荷。
+    pub fn check_input(&self) -> Result<(), crate::error::ErrorInfo> {
+        if self.input_allowed() {
+            Ok(())
+        } else {
+            Err(crate::permission::denied_info())
+        }
+    }
+
+    /// 主机侧变更权限：递增 revision、写审计、返回要下发的消息。
+    ///
+    /// 调用方必须把返回值真正发出去；只改本地状态而不下发会让两端视图漂移。
+    pub fn change_permissions(
+        &mut self,
+        role: SessionRole,
+        after: PermissionSet,
+        actor: u64,
+    ) -> ControlMessage {
+        let before = self.permissions.set();
+        let revision = self.permissions.revision() + 1;
+        // 本地状态就是要广播的状态；host 是权威方，不需要 `before` 校验。
+        let _ = self
+            .permissions
+            .apply(revision, actor, role.id(), before.bits(), after.bits());
+        self.audit.push(AuditEvent::PermissionChanged {
+            revision,
+            actor,
+            role,
+            before,
+            after,
+        });
+        ControlMessage::PermissionChanged(crate::control::PermissionChanged {
+            revision,
+            actor,
+            role: role.id(),
+            before: before.bits(),
+            after: after.bits(),
+        })
+    }
+
+    /// 恢复后的权限门禁：对端必须带来不旧于本地的权限快照，否则拒绝恢复。
+    ///
+    /// 返回 `Err` 时调用方必须以 `Bye{3}` 终止恢复，不得降级成完整握手后继续
+    /// 用旧权限注入。
+    pub fn check_resume_permissions(
+        &mut self,
+        result: &crate::control::ResumeResult,
+    ) -> Result<(), crate::error::ErrorInfo> {
+        if self.side != Side::Client {
+            return Ok(());
+        }
+        if self
+            .permissions
+            .resume_snapshot_ok(result.permission_revision)
+        {
+            Ok(())
+        } else {
+            // 快照缺失：本地权限回到未知，任何注入都会被拒绝。
+            self.permissions.reset_for_resume();
+            Err(crate::permission::denied_info())
+        }
     }
 
     pub fn base_rtt_ms(&self) -> Option<u32> {
@@ -292,6 +372,22 @@ impl SessionMachine {
         }
 
         let mut replies = Vec::new();
+
+        // host 在消息入口强制执行权限：不只看 UI 按钮状态，也不把越权请求当合法
+        // 请求往下走。拒绝要显式回 `Error{3}`（路线图 §5）。
+        if self.side == Side::Host {
+            if let Some(bit) = required_permission(msg) {
+                if !self.permissions.allows(bit) {
+                    self.audit.push(AuditEvent::Denied {
+                        message: name.to_string(),
+                        permission: bit,
+                        revision: self.permissions.revision(),
+                    });
+                    replies.push(denied_reply(msg));
+                    return Ok(replies);
+                }
+            }
+        }
         match msg {
             ControlMessage::VideoConfig(v) => {
                 self.require_stream_capable(name)?;
@@ -454,7 +550,41 @@ impl SessionMachine {
                 self.clip_seq = None;
             }
             ControlMessage::ControlOwner(owner) => {
+                let from = self.control_owner;
                 self.control_owner = Some(owner.owner);
+                self.audit.push(AuditEvent::ControlOwnerChanged {
+                    from,
+                    to: owner.owner,
+                });
+            }
+            ControlMessage::PermissionChanged(p) => {
+                if self.side != Side::Client {
+                    return Err(MachineError::Protocol(
+                        "PermissionChanged is host-authoritative",
+                    ));
+                }
+                p.validate().map_err(MachineError::Protocol)?;
+                // 陈旧/漂移的变更一律不应用（重放不回退），只入审计。
+                if self
+                    .permissions
+                    .apply(p.revision, p.actor, p.role, p.before, p.after)
+                    .is_ok()
+                {
+                    let role = self.permissions.role();
+                    self.audit.push(AuditEvent::PermissionChanged {
+                        revision: p.revision,
+                        actor: p.actor,
+                        role,
+                        before: PermissionSet::from_bits(p.before),
+                        after: PermissionSet::from_bits(p.after),
+                    });
+                } else {
+                    self.audit.push(AuditEvent::Denied {
+                        message: "PermissionChanged(stale)".to_string(),
+                        permission: p.after,
+                        revision: self.permissions.revision(),
+                    });
+                }
             }
             ControlMessage::PrivacyState(state) => {
                 self.privacy.apply(state.clone());
@@ -614,6 +744,44 @@ impl FileTask {
     }
 }
 
+/// 消息入口的权限表（仅 host 侧执行）。返回 `None` 表示该消息不需要额外权限。
+fn required_permission(msg: &ControlMessage) -> Option<u16> {
+    match msg {
+        ControlMessage::InputConfig(_)
+        | ControlMessage::SendCad(_)
+        | ControlMessage::Screenshot(_) => Some(permission::INPUT),
+        ControlMessage::ClipPull(_) | ControlMessage::ClipAccept(_) => {
+            Some(permission::CLIPBOARD_READ)
+        }
+        ControlMessage::ClipOffer(_) => Some(permission::CLIPBOARD_WRITE),
+        ControlMessage::FileOffer(_) => Some(permission::FILE_WRITE),
+        ControlMessage::FileGet(_) | ControlMessage::FileList(_) => Some(permission::FILE_READ),
+        ControlMessage::FileMkdir(_)
+        | ControlMessage::FileDelete(_)
+        | ControlMessage::FileRename(_) => Some(permission::FILE_WRITE),
+        ControlMessage::AudioStart(_) => Some(permission::AUDIO),
+        _ => None,
+    }
+}
+
+/// 越权应答：`Error{3 Unauthorized}`，`req_id` 尽量带回原请求的标识。
+fn denied_reply(msg: &ControlMessage) -> ControlMessage {
+    let req_id = match msg {
+        ControlMessage::InputConfig(m) => m.req_id,
+        ControlMessage::FileOffer(m) => m.task_id,
+        ControlMessage::FileGet(m) => m.task_id,
+        ControlMessage::FileList(m) => m.task_id,
+        ControlMessage::FileMkdir(m) => m.req_id,
+        ControlMessage::FileDelete(m) => m.req_id,
+        ControlMessage::FileRename(m) => m.req_id,
+        _ => 0,
+    };
+    ControlMessage::Error(crate::control::ErrorReply::from_info(
+        req_id,
+        &crate::permission::denied_info(),
+    ))
+}
+
 /// control 消息方向表；与 V3 附录 A 对齐。这里的 `side` 是**接收方**。
 pub fn direction_allowed(name: &str, side: Side) -> bool {
     use Side::{Client, Host};
@@ -628,7 +796,7 @@ pub fn direction_allowed(name: &str, side: Side) -> bool {
         }
         "VideoReady" | "CodecConfig" | "VideoAdjusted" | "DisplayList" | "DisplayChanged"
         | "InputState" | "InputStatus" | "HostStats" | "Saved" | "SessionInfo" | "SessionEnded"
-        | "ControlOwner" | "PrivacyState" => matches!(side, Client),
+        | "ControlOwner" | "PrivacyState" | "PermissionChanged" => matches!(side, Client),
         "FileOffer" | "FileGet" | "FileList" | "FileCancel" | "PreviewSubscription" => {
             matches!(side, Host)
         }

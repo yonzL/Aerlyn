@@ -30,6 +30,7 @@ pub mod media;
 pub mod memory;
 pub mod message;
 pub mod payload;
+pub mod permission;
 pub mod plane;
 pub mod plane_message;
 pub mod privacy;
@@ -92,6 +93,11 @@ pub use payload::{
     AudioFrame, ClipData, CursorShape, FileChunk, FileChunkZstdPayload, FileErrorPayload,
     PayloadError, MAX_AUDIO_FRAME, MAX_CLIP_CHUNK, MAX_CURSOR_BYTES, MAX_CURSOR_DIM,
     MAX_FILE_CHUNK, MAX_FILE_ERROR_DETAIL,
+};
+pub use permission::{
+    bits as permission_bits, ActionQueue, AuditEvent, AuditLog, PendingAction, PermissionError,
+    PermissionSet, PermissionState, RateLimitPolicy, RateLimiter, RejectedAction, SessionRole,
+    MAX_AUDIT_EVENTS,
 };
 pub use plane::*;
 pub use plane_message::{PlaneMessage, PlaneMessageError};

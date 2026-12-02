@@ -49,6 +49,7 @@ pub struct ServerConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Session {
     pub version: u16,
     pub caps: u64,
@@ -60,6 +61,15 @@ pub struct Session {
     pub public_key: Vec<u8>,
     pub codec_caps: Vec<CodecCap>,
     pub resume_ticket: Option<ResumeTicket>,
+    /// 本端当前广告的权限 revision（2.1.0）；新会话为 `1`（owner 全量）。
+    /// 主机变更权限时必须同步这个字段，否则恢复会带着旧 revision。
+    pub permission_revision: u64,
+}
+
+impl Session {
+    pub fn set_permission_revision(&mut self, revision: u64) {
+        self.permission_revision = revision;
+    }
 }
 
 #[derive(Debug)]
@@ -254,6 +264,7 @@ pub fn client_handshake<C: MessageIo>(
         public_key: cfg.public_key.clone(),
         codec_caps: cfg.codec_caps.clone(),
         resume_ticket: welcome.resume_ticket,
+        permission_revision: 1,
     })
 }
 
@@ -344,6 +355,7 @@ pub fn server_handshake<C: MessageIo>(
         public_key: hello.public_key,
         codec_caps: hello.codec_caps,
         resume_ticket: cfg.resume_ticket,
+        permission_revision: 1,
     })
 }
 
@@ -387,6 +399,7 @@ pub fn client_resume<C: MessageIo>(
     }
     let mut resumed = session.clone();
     resumed.resume_ticket = result.ticket;
+    resumed.permission_revision = result.permission_revision;
     Ok(resumed)
 }
 
@@ -445,6 +458,7 @@ where
                     need: 0,
                     ticket: None,
                     session_id: session.session_id,
+                    permission_revision: session.permission_revision,
                 }),
             );
             return Err(HandshakeError::ResumeRejected(err));
@@ -458,6 +472,7 @@ where
             need: 0,
             ticket: next_ticket,
             session_id: session.session_id,
+            permission_revision: session.permission_revision,
         }),
     )?;
     let mut resumed = session.clone();
@@ -683,6 +698,7 @@ mod tests {
             public_key: vec![7; 32],
             codec_caps: vec![],
             resume_ticket: Some(ticket),
+            permission_revision: 1,
         }
     }
 
