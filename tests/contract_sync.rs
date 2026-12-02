@@ -103,6 +103,9 @@ fn feature_bits_are_fully_registered() {
         ),
         ("FEATURE_FEC_TAIL", aerlyn_wire::FEATURE_FEC_TAIL),
         ("FEATURE_FEC_RS", aerlyn_wire::FEATURE_FEC_RS),
+        ("FEATURE_DATAGRAM", aerlyn_wire::FEATURE_DATAGRAM),
+        ("FEATURE_MTU1100", aerlyn_wire::FEATURE_MTU1100),
+        ("FEATURE_SINGLE_STREAM", aerlyn_wire::FEATURE_SINGLE_STREAM),
     ]
     .into_iter()
     .map(|(n, b)| (n.to_owned(), b))

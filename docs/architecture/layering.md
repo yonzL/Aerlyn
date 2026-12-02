@@ -83,6 +83,35 @@ pub trait Transport: MessageIo {
 - 把编码器/文件 SHA/压缩放进 `aerlyn-wire`。
 - 把 `MessageIo` 的 `send` 当成“字节流写入”，调用方再切半条消息。
 
+## 宿主指标导出契约（2.5.0，A18）
+
+指标是**宿主本地契约**：不进 wire、不进本仓库的协议门禁，字段名不进 `protocol.md`。
+把指标名写进 wire 后改名就是破坏；消费者是宿主自己的诊断导出，不是对端。
+协议库只保证 `HostStats` / `NetReport` / `HostStats` 已有字段的语义不变。
+
+### 字段表（白名单）
+
+| 组 | 字段 | 单位 |
+|---|---|---|
+| 连接 | `session_id`、`role`、`proto_version`、`caps`、`caps_required`、`rtt_ms`、`loss_ppm`、`reconnect_count` | 计数/毫秒/ppm |
+| 视频 | `display_key`、`codec`、`width`、`height`、`fps_target`、`fps_actual`、`kbps_target`、`kbps_applied`、`frames_dropped`、`keyframe_requests` | 计数/像素/毫秒 |
+| 文件 | `task_id`、`bytes_sent`、`bytes_received`、`blocks_reused`、`sha_mismatch`、`resume_offset` | 字节/块 |
+| 音频 | `codec`、`rate`、`frame_ms`、`jitter_ms`、`playout_delay_ms`、`clock_reanchors`、`clock_skew_ppm` | 毫秒/ppm |
+| 恢复 | `resume_attempts`、`resume_ok`、`resume_expired`、`permission_revision` | 计数 |
+| 错误 | `code`、`class`、`stage`、`count` | 计数 |
+
+### 硬约束
+
+- **单条导出 ≤ 64 KiB**，超出必须分片而不是截断；
+- **禁止导出**：屏幕像素、剪贴板内容、文件内容、任何文本注入内容；会话地址/端口/凭据/token/票据/nonce；SDP 或任何候选地址；公钥以外的密钥材料；
+- `session_id` 可导出，但不得与主机名/用户名拼成可识别个体的字符串；
+- 导出失败不得影响会话；指标路径上的错误一律忍下并计数。
+
+### 验收在哪里
+
+该契约的测试在宿主仓库。本仓库只锁定本文的字段表与硬约束仍然存在（
+`tests/spec_consistency.rs::metrics_contract_stays_documented`），不伪造宿主指标测试。
+
 ## 参考实现边界
 
 - `opsdesk-net`：QUIC/TCP、通道映射、异步视频泵、`Transport`。

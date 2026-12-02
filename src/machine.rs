@@ -129,6 +129,8 @@ pub struct SessionMachine {
     pub local_caps: u64,
     /// 收到的参考帧作废区间，按 display 保留最近 32 条（2.3.0）。
     pub reference_invalidations: BTreeMap<u8, VecDeque<(u32, u32)>>,
+    /// 入站 `Ping` 限流（2.5.0）。
+    pub inbound_pings: crate::liveness::InboundPingLimiter,
     /// 主机侧要求 ChannelHello 携带的会话 token；`None` 表示不校验。
     pub channel_token: Option<Vec<u8>>,
     /// Wall-clock issue time for `channel_token`.
@@ -177,6 +179,7 @@ impl SessionMachine {
             peer_caps: 0,
             local_caps: 0,
             reference_invalidations: BTreeMap::new(),
+            inbound_pings: crate::liveness::InboundPingLimiter::default(),
             channel_token: None,
             channel_token_issued_ms: 0,
             channel_token_used: BTreeSet::new(),
@@ -794,12 +797,21 @@ impl SessionMachine {
             ControlMessage::ResumeResult(_) => {}
             ControlMessage::Ping(p) => {
                 self.last_ping = Some(p.seq);
+                // 入站 Ping 速率超限：直接以 Bye{8} 结束，不继续被喂。
+                if self.inbound_pings.observe(self.now_ms) {
+                    self.state = SessionState::Closed;
+                    return Ok(vec![ControlMessage::Bye(crate::message::Bye {
+                        code: crate::error::ErrorCode::ProtocolError.code(),
+                        reason: "ping rate exceeded".into(),
+                    })]);
+                }
                 replies.push(ControlMessage::Pong(Pong {
                     seq: p.seq,
                     ts_ms: p.ts_ms,
                     // The responder reports its own latest RTT estimate. The
                     // initiator must still measure the round trip locally.
                     rtt_ms: self.rtt.avg_ms().unwrap_or(0),
+                    nonce: p.nonce,
                 }));
             }
             ControlMessage::Pong(p) => {
@@ -1305,9 +1317,7 @@ mod tests {
     #[test]
     fn ping_returns_pong() {
         let mut c = client();
-        let replies = c
-            .handle(&ControlMessage::Ping(Ping { seq: 7, ts_ms: 100 }))
-            .unwrap();
+        let replies = c.handle(&ControlMessage::Ping(Ping::new(7, 100))).unwrap();
         assert_eq!(replies.len(), 1);
         match &replies[0] {
             ControlMessage::Pong(p) => {
@@ -1323,9 +1333,7 @@ mod tests {
         let mut c = client();
         c.sample_rtt(40);
         c.sample_rtt(80);
-        let replies = c
-            .handle(&ControlMessage::Ping(Ping { seq: 9, ts_ms: 5 }))
-            .unwrap();
+        let replies = c.handle(&ControlMessage::Ping(Ping::new(9, 5))).unwrap();
         match &replies[0] {
             ControlMessage::Pong(p) => {
                 assert_eq!(p.seq, 9);

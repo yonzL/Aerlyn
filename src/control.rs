@@ -28,6 +28,9 @@ pub struct ErrorReply {
     pub need: u64,
     #[serde(default)]
     pub retry_after_ms: u32,
+    /// 错误发生在哪一段（`stage::*`，2.5.0）；`0` = 未声明。
+    #[serde(default)]
+    pub stage: u8,
 }
 
 impl ErrorReply {
@@ -38,6 +41,7 @@ impl ErrorReply {
             class: info.class,
             need: info.need,
             retry_after_ms: info.retry_after_ms,
+            stage: info.stage,
         }
     }
 }
@@ -451,6 +455,9 @@ pub struct HostStats {
 pub struct Ping {
     pub seq: u32,
     pub ts_ms: u64,
+    /// 2.5.0：单调 nonce，`Pong` 必须原样回显；缺省 `0` 表示未启用。
+    #[serde(default)]
+    pub nonce: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -460,6 +467,9 @@ pub struct Pong {
     pub ts_ms: u64,
     #[serde(default)]
     pub rtt_ms: u32,
+    /// 2.5.0：回显 `Ping.nonce`；不匹配即视为未应答。
+    #[serde(default)]
+    pub nonce: u64,
 }
 
 /// 跨端 8 平面发送优先级协商。
@@ -1109,13 +1119,27 @@ impl ClipOffer {
 
 impl Ping {
     pub fn new(seq: u32, ts_ms: u64) -> Self {
-        Self { seq, ts_ms }
+        Self {
+            seq,
+            ts_ms,
+            nonce: 0,
+        }
+    }
+
+    /// 带 nonce 的探活 `Ping`（2.5.0）。
+    pub fn probe(seq: u32, ts_ms: u64, nonce: u64) -> Self {
+        Self { seq, ts_ms, nonce }
     }
 }
 
 impl Pong {
     pub fn new(seq: u32, ts_ms: u64, rtt_ms: u32) -> Self {
-        Self { seq, ts_ms, rtt_ms }
+        Self {
+            seq,
+            ts_ms,
+            rtt_ms,
+            nonce: 0,
+        }
     }
 }
 

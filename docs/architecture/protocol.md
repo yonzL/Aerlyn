@@ -1,17 +1,17 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.4.0（wire 400）
+title: Aerlyn Wire 协议规范 2.5.0（wire 400）
 status: active
-version: 2.4.0
+version: 2.5.0
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.4.0
+# Aerlyn Wire 协议规范 2.5.0
 
-Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.4.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
+Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.5.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
 **只有本文的数值与布局是规范性的。** 常量名指向 `src/` 中的定义处，便于逐条核对。
 
@@ -94,6 +94,7 @@ TCP 不提供流隔离与 DATAGRAM，因此：
 
 - 视频 DATAGRAM 路径禁用，全部走可靠流切片；
 - 单流承载全部平面，按平面头路由；
+- **必须清掉 `FEATURE_DATAGRAM`**（`caps_for_tcp`），并保持 `caps_required` 里的需求位不变：对端若要求 DATAGRAM，本次握手必须以 `Bye{2}` 失败，不得静默降级成 TCP 继续；
 - 应用三档 QoS（`TcpTier`）：按 RTT 与丢包分档，`RTT ≥ 300 ms` 或 `丢包 ≥ 20‰` → Fair，`RTT ≥ 500 ms` 或 `丢包 ≥ 50‰` → Poor；**向下立刻生效、向上需连续 15 s 无劣化才升档**（步进 3 s，滞回防抖）。
 - 每档限制视频帧率/码率与文件块上限：Good 为传输上限（`TCP_MAX_VIDEO_FPS = 30`、`TCP_MAX_VIDEO_KBPS = 8_000`），Fair 为 15 fps / 4 000 kbps / 128 KiB，Poor 为 8 fps / 2 000 kbps / 64 KiB。
 
@@ -315,6 +316,9 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 | 46 | `FEATURE_BANDWIDTH` | 逐 peer 带宽预算 |
 | 47 | `FEATURE_FILE_BROWSER` | 文件浏览 |
 | 48 | `FEATURE_FILE_CLIPBOARD` | 文件剪贴板 |
+| 50 | `FEATURE_DATAGRAM` | 支持 QUIC DATAGRAM 平面 |
+| 51 | `FEATURE_MTU1100` | 支持 1100 B DATAGRAM MTU |
+| 52 | `FEATURE_SINGLE_STREAM` | 支持单流承载全部平面 |
 | 53 | `FEATURE_IME_INPUT` | IME 合成/提交/取消事件 |
 | 54 | `FEATURE_PEN_INPUT` | 笔输入事件 |
 | 55 | `FEATURE_KEYBOARD_LAYOUT` | `KeyboardLayout` 声明 |
@@ -340,7 +344,11 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 
 - **永不复用位号**：即使某个功能废弃，其位号也不得重新分配，只标为废弃；
 - **每位一行**：没有本节表行、没有 contract 常量、没有 sync 断言的位不算已分配；
-- **区段归位**：40–49 是 1.2.x 已分配的功能位；50–52 预留给 2.5 的传输硬门（`FEATURE_DATAGRAM` / `FEATURE_MTU1100` / `FEATURE_SINGLE_STREAM`，规划中，见 [2.0 路线图](../design/2.0-roadmap.md) §9）；53 起按交付顺序分配，新位不得插进已用区段的空隙。
+- **区段归位**：40–49 是 1.2.x 已分配的功能位；50–52 是 2.5.0 的传输硬门（`FEATURE_DATAGRAM` / `FEATURE_MTU1100` / `FEATURE_SINGLE_STREAM`）；53 起按交付顺序分配，新位不得插进已用区段的空隙。
+
+传输硬门的用法：需要硬要求时把这三位放进 `Hello.caps_required`，对端不满足即 `Bye{2}`；
+**TCP 降级必须清掉 `FEATURE_DATAGRAM`**（`caps_for_tcp`），如果对端原本要求它，需求位保持不动，
+让能力校验把它判成 `Bye{2}` 而不是静默降级（§1.4）。
 
 2.2.0 分配了 53–56 四个输入/剪贴板功能位；发送新事件类型前必须确认对端声明了对应位（旧端遇到未知事件 kind 会丢掉**整批**输入）。
 
@@ -887,6 +895,15 @@ VideoStop Welcome
 
 `RequestReference`（C→H）：`{display u8, first_frame_id u32, last_frame_id u32}`，要求 `FEATURE_REF_INVALIDATION`。语义与门禁见 §6.7：`first ≤ last`、每 display 保留 32 条、命中未完成帧必须释放 pending 名额、不支持回 `Error{2}`。
 
+### 12.4.7 Ping / Pong 与活性（2.5.0）
+
+`Ping`（双向）`{seq u32, ts_ms u64, nonce u64}`；`Pong` 原样回显 `seq` 与 `nonce`。
+
+- `nonce` 单调递增，`Pong.nonce` 必须等于对应 `Ping.nonce`；不匹配视为未应答；
+- 连续 `3` 次探测在活性窗口 `15 s` 内未得到有效回显即判定失活，调用方必须关闭会话并重建，不得继续当作在线；
+- 入站 `Ping` 限速：同一秒内超过 `20` 条回 `Bye{8 ProtocolError}` 并结束；
+- `nonce = 0` 表示旧端未启用活性检测，行为与 1.2.3 一致。
+
 ### 12.5 目录浏览
 
 `FileList`（C→H，`dir` + `limit`）→ `FileListing`（H→C，条目数组 + 是否还有更多）。条目含名字、类型、大小、修改时间。`FileGet` 用于请求一个文件的内容下载：host 先回 `FileMeta`，随后按 `offset` 发送 `FILE_CHUNK`；条目元数据浏览应使用 `FileList`。`FileList` 分页由客户端按 `limit` 自行循环，协议不提供游标。
@@ -920,7 +937,9 @@ VideoStop Welcome
 
 ## 13. 错误码
 
-错误码为 `u16`，`Error`/`Bye` 的载荷是 `ErrorInfo{ code: u16, class: u8, need: u64, retry_after_ms: u32 }`。`need` 是「需要补的能力位」，`retry_after_ms` 是建议重试间隔。
+错误码为 `u16`，`Error`/`Bye` 的载荷是 `ErrorInfo{ code: u16, class: u8, need: u64, retry_after_ms: u32, stage: u8 }`。`need` 是「需要补的能力位」，`retry_after_ms` 是建议重试间隔。
+
+`stage`（2.5.0）是「错误发生在哪一段」的分类字段：`0` 未知 / `1` 连接 / `2` TLS / `3` 握手 / `4` 子通道 / `5` 请求应答 / `6` 媒体 / `7` 文件 / `8` 剪贴板 / `9` 音频 / `10` 输入。它与 §14 的九项超时预算**不做一一对应**，映射见下表；超时错误（`7`）**必须**带 `stage`。
 
 | code | 名称 | 类别 |
 |---|---|---|
@@ -967,17 +986,17 @@ VideoStop Welcome
 
 ## 14. 超时预算
 
-| 阶段 | 超时 |
-|---|---|
-| QUIC 建连 | 3 s |
-| TLS 握手 | 3 s |
-| Hello → Challenge | 2 s |
-| Challenge → Auth | 2 s |
-| Auth → Welcome | 3 s |
-| ChannelHello → ChannelWelcome | 1 s |
-| 单条 control 请求（应答类） | 5 s |
-| 会话 token 有效期 | 60 s |
-| 恢复票有效期 | 300 s |
+| 阶段 | 超时 | `stage` |
+|---|---|---|
+| QUIC 建连 | 3 s | `1` 连接 |
+| TLS 握手 | 3 s | `2` TLS |
+| Hello → Challenge | 2 s | `3` 握手 |
+| Challenge → Auth | 2 s | `3` 握手 |
+| Auth → Welcome | 3 s | `3` 握手 |
+| ChannelHello → ChannelWelcome | 1 s | `4` 子通道 |
+| 单条 control 请求（应答类） | 5 s | `5` 请求应答 |
+| 会话 token 有效期 | 60 s | — |
+| 恢复票有效期 | 300 s | — |
 
 超时后按对应错误码终止：握手阶段用 `Bye`，会话内用 `Error{7}`（Timeout）。任何超时都不得导致「静默继续」——必须显式失败或显式重试。
 

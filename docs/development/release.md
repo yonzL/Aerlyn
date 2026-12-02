@@ -14,7 +14,8 @@
 | `2.1.0` | 历史 | 会话权限：`SessionRole`/`PermissionSet`/`PermissionChanged`、host 入口强制与执行点复核、恢复权限快照、控制权审计、错误码 14 `TooManyAttempts`；wire 仍 `400` |
 | `2.2.0` | 历史 | 输入/显示/剪贴板：IME 与笔事件、输入合并规则、`KeyboardLayout`、`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin` 与会话级剪贴板预算、`op_id` 幂等（错误码 36 `OutcomeUnknown`）、路径边界；wire 仍 `400` |
 | `2.3.0` | 历史 | 媒体策略与多 viewer：预算分配算术、预览默认值与稳定窗口、`RequestReference` 作废区间、丢包预测、内容自适应控制器、`VideoAdjusted` 码率确认；wire 仍 `400` |
-| `2.4.0` | 当前 | 媒体编码与恢复：`FRAME_TAIL` 帧尾自描述与条件式 §6.5、`FEC_RS` 码后端（`flags` bit2/bit8–15）；两个能力位默认关闭，未协商时与 1.2.3 逐字节等同 |
+| `2.4.0` | 历史 | 媒体编码与恢复：`FRAME_TAIL` 帧尾自描述与条件式 §6.5、`FEC_RS` 码后端（`flags` bit2/bit8–15）；两个能力位默认关闭，未协商时与 1.2.3 逐字节等同 |
+| `2.5.0` | 当前 | 韧性与可观测：传输硬门能力位 50–52 与 TCP 降级规则、`Ping.nonce` 活性与入站限流、`ErrorInfo.stage`、宿主指标导出契约；wire 仍 `400` |
 | wire `400` | 当前 | 1.x 线格式；1.x 不协商 |
 
 ## 发布前检查
@@ -39,7 +40,7 @@ cargo doc --no-deps
 - standalone 仓库只保留当前需要的 tag；历史 0.x tag 不迁入。
 - 产品通过 Git tag 依赖：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.4.0" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.5.0" }
   ```
 - 发布后由宿主刷新 `Cargo.lock`。
 

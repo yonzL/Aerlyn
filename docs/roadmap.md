@@ -1,6 +1,6 @@
 # Roadmap
 
-当前版本：**2.4.0**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
+当前版本：**2.5.0**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
 
 ## 已完成
 
@@ -15,6 +15,7 @@
 - 2.2.0：输入/显示/剪贴板：IME 与笔事件 kind 8–11 + 合并规则；`KeyboardLayout`；`DisplayMode`/`DisplayModeResult`；`ClipOffer.origin` 与会话级剪贴板预算；`op_id` 幂等与错误码 36；路径边界；wire 仍 `400`。
 - 2.3.0：媒体策略与多 viewer：预算分配算术与预览默认值；`RequestReference` 作废区间；丢包预测；内容自适应控制器；`VideoAdjusted` 码率确认；wire 仍 `400`。
 - 2.4.0：媒体编码与恢复：`FRAME_TAIL`（ch2 type=3）+ 条件式 §6.5；`FEC_RS` 码后端（`flags` bit2/bit8–15）；经设计评审批准，两个能力位默认关闭；wire 仍 `400`。
+- 2.5.0：韧性与可观测：传输硬门能力位 50–52 与 TCP 降级规则；`Ping.nonce` 活性判定与入站限流；`ErrorInfo.stage`；宿主指标导出契约；wire 仍 `400`。
 
 ## 维护中
 
@@ -24,7 +25,7 @@
 
 ## 规划中（未实现）
 
-- 2.5–2.6 路线：韧性/可观测（传输能力硬门、Ping nonce、错误阶段）、与一致性与冻结；详见 [2.0 路线图](design/2.0-roadmap.md)。2.0 仍定位为远程看/控，不含执行面。其中部分交付来自上游对照结论，见 [上游协议对比与 2.x 吸收清单](design/upstream-rd-protocol-comparison.md)。
+- 2.6 路线：需求/实现/验收三方审计、文档路径与链接检查、冻结检查清单；详见 [2.0 路线图](design/2.0-roadmap.md)。2.0 仍定位为远程看/控，不含执行面。其中部分交付来自上游对照结论，见 [上游协议对比与 2.x 吸收清单](design/upstream-rd-protocol-comparison.md)。
 - standalone 内的 client/host 示例；当前边界是只发布 wire。
 - 编解码器、文件系统、压缩、SHA-256 的产品级实现；这些属于宿主。
 

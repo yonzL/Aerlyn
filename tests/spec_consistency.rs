@@ -633,6 +633,11 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         "AW-REQ-083",
         "AW-REQ-084",
         "AW-REQ-085",
+        "AW-REQ-086",
+        "AW-REQ-087",
+        "AW-REQ-088",
+        "AW-REQ-089",
+        "AW-REQ-090",
         "INV-01",
         "INV-02",
         "INV-03",
@@ -783,4 +788,49 @@ fn migration_guide_lists_every_non_exhaustive_type() {
         listed >= 30,
         "应该至少有 30 个公开类型带 #[non_exhaustive]，实际 {listed}"
     );
+}
+
+const LAYERING_DOC: &str = include_str!("../docs/architecture/layering.md");
+
+/// 指标导出契约（A18）是**宿主本地**契约：不进 wire，但必须一直写在这里，
+/// 否则宿主会自己发明字段名。本测试只锁文档，不伪造宿主指标测试。
+#[test]
+fn metrics_contract_stays_documented() {
+    assert!(
+        LAYERING_DOC.contains("单条导出 ≤ 64 KiB"),
+        "layering.md 缺少单条导出上限"
+    );
+    for needle in [
+        "禁止导出",
+        "屏幕像素",
+        "剪贴板内容",
+        "SDP",
+        "凭据",
+        "测试在宿主仓库",
+    ] {
+        assert!(
+            LAYERING_DOC.contains(needle),
+            "layering.md 的指标契约缺少 `{needle}`"
+        );
+    }
+    for group in [
+        "| 连接 |",
+        "| 视频 |",
+        "| 文件 |",
+        "| 音频 |",
+        "| 恢复 |",
+        "| 错误 |",
+    ] {
+        assert!(
+            LAYERING_DOC.contains(group),
+            "layering.md 的指标字段表缺少 `{group}` 组"
+        );
+    }
+    // 指标不得进协议门禁：protocol.md 不定义指标字段名。
+    for leaked in ["fps_target", "bytes_received", "reconnect_count"] {
+        assert!(
+            !SPEC.contains(leaked),
+            "指标字段 `{leaked}` 不得进 protocol.md（指标是宿主契约）"
+        );
+    }
 }

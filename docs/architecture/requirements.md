@@ -226,3 +226,13 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 ```
 
 通过只说明本文件列出的可测条款成立；不代表产品端到端完成。当前测试基线见 [`implementation-status.md` §1.1](implementation-status.md#11-standalone-当前基线)。
+
+### 3.12 韧性与可观测（2.5.0）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-086 | 传输硬门三位（50/51/52）表达「对端必须支持」：放进 `caps_required`，不满足即 `Bye{2}`；TCP 降级必须清掉 `FEATURE_DATAGRAM` 且保持需求位，不得静默降级。 | `src/caps.rs::caps_for_tcp`、`transport_requirements_met` | `src/caps.rs` 2 个单测、`tests/robustness.rs` |
+| AW-REQ-087 | `Ping.nonce`/`Pong.nonce` 原样回显；连续 3 次探测在 15 s 窗口内未回显即判定失活；入站 `Ping` 每秒 > 20 条回 `Bye{8}`。 | `src/liveness.rs`、`SessionMachine` 的 Ping 分支 | `src/liveness.rs` 5 个单测、`tests/robustness.rs` |
+| AW-REQ-088 | `ErrorInfo.stage`/`ErrorReply.stage` 分类为 0–10；超时错误必须带 `stage`，映射以 §14 表与 `TimeoutPhase` 为准。 | `src/error.rs::stage`、`stage_for_phase`、`ErrorInfo::timeout` | `error.rs::stage_tests` |
+| AW-REQ-089 | 宿主指标导出契约写进 `layering.md`：字段白名单、单条 ≤ 64 KiB、禁止导出屏幕/剪贴板/SDP/地址/凭据，测试在宿主仓库。 | `docs/architecture/layering.md` | `spec_consistency::metrics_contract_stays_documented` |
+| AW-REQ-090 | 断线/弱网/半开连接、恢复失败回退各自有可执行用例；错误不得全部压成 `Io`。 | `tests/robustness.rs`、`machine.rs` | `tests/robustness.rs` |

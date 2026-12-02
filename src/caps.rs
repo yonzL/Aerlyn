@@ -56,6 +56,15 @@ pub const FEATURE_FEC_TAIL: u64 = 1 << 58;
 /// 支持 `FEC_RS` 纠擦除校验片（2.4.0）。
 pub const FEATURE_FEC_RS: u64 = 1 << 59;
 
+// 50–52：2.5.0 的传输硬门。需要硬要求时放进 `Hello.caps_required`，
+// 不满足即 `Bye{2}`；TCP 降级必须清掉 `FEATURE_DATAGRAM`，不得静默降级。
+/// 支持 QUIC DATAGRAM 平面（2.5.0）。
+pub const FEATURE_DATAGRAM: u64 = 1 << 50;
+/// 支持 1100 B 的 DATAGRAM MTU（2.5.0）。
+pub const FEATURE_MTU1100: u64 = 1 << 51;
+/// 支持单流承载全部平面（2.5.0）。
+pub const FEATURE_SINGLE_STREAM: u64 = 1 << 52;
+
 /// 功能能力位的类型化视图。
 ///
 /// 功能位与 `version` 无关：新端只打开自己实现的功能位，旧端未识别的位
@@ -82,7 +91,10 @@ impl FeatureCaps {
             | FEATURE_CLIP_ORIGIN
             | FEATURE_REF_INVALIDATION
             | FEATURE_FEC_TAIL
-            | FEATURE_FEC_RS,
+            | FEATURE_FEC_RS
+            | FEATURE_DATAGRAM
+            | FEATURE_MTU1100
+            | FEATURE_SINGLE_STREAM,
     );
 
     pub const fn from_bits(bits: u64) -> Self {
@@ -193,5 +205,52 @@ mod tests {
         let caps = caps.without(VIDEO_VP9);
         assert!(!caps.supports(Codec::Vp9));
         assert_eq!(caps.bits(), 1 << 50);
+    }
+}
+
+/// 传输硬门三位；放进 `Hello.caps_required` 表示「对端必须支持」。
+pub const TRANSPORT_FEATURES: u64 = FEATURE_DATAGRAM | FEATURE_MTU1100 | FEATURE_SINGLE_STREAM;
+
+/// TCP 降级后的能力位与需求位。
+///
+/// 规则（路线图 §9）：TCP 不提供 DATAGRAM，必须**清掉** `FEATURE_DATAGRAM`；
+/// 如果对端原本要求该位，需求位保持不动，让握手的能力校验把它判成 `Bye{2}`，
+/// 而不是悄悄降级成 TCP 继续。
+pub fn caps_for_tcp(caps: u64, caps_required: u64) -> (u64, u64) {
+    (caps & !FEATURE_DATAGRAM, caps_required)
+}
+
+/// 本次协商要求的传输硬门（只回三位，忽略其它功能位）。
+pub fn required_transport(caps_required: u64) -> u64 {
+    caps_required & TRANSPORT_FEATURES
+}
+
+/// 对端能力是否满足传输硬门；`false` 时调用方必须发 `Bye{2}`。
+pub fn transport_requirements_met(caps_required: u64, peer_caps: u64) -> bool {
+    required_transport(caps_required) & !peer_caps == 0
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+
+    #[test]
+    fn tcp_downgrade_clears_datagram_without_hiding_the_requirement() {
+        let caps = FEATURE_DATAGRAM | FEATURE_SINGLE_STREAM;
+        let (tcp_caps, tcp_required) = caps_for_tcp(caps, FEATURE_DATAGRAM);
+        assert_eq!(tcp_caps & FEATURE_DATAGRAM, 0, "TCP 必须清掉 DATAGRAM 位");
+        assert_eq!(tcp_required & FEATURE_DATAGRAM, FEATURE_DATAGRAM);
+        assert!(
+            !transport_requirements_met(tcp_required, tcp_caps),
+            "要求 DATAGRAM 的对端在 TCP 上必须被判失败而不是降级"
+        );
+    }
+
+    #[test]
+    fn a_peer_that_meets_the_hard_gate_passes() {
+        let required = FEATURE_DATAGRAM | FEATURE_MTU1100;
+        assert!(transport_requirements_met(required, required));
+        assert!(!transport_requirements_met(required, FEATURE_DATAGRAM));
+        assert_eq!(required_transport(required | FEATURE_PRIVACY), required);
     }
 }

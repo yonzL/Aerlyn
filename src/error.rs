@@ -198,6 +198,9 @@ pub struct ErrorInfo {
     pub need: u64,
     #[serde(default)]
     pub retry_after_ms: u32,
+    /// 错误发生在哪一段（`stage::*`，2.5.0）；`0` = 未声明。
+    #[serde(default)]
+    pub stage: u8,
 }
 
 impl ErrorInfo {
@@ -207,6 +210,7 @@ impl ErrorInfo {
             class: code.class().id(),
             need: 0,
             retry_after_ms: 0,
+            stage: stage::UNKNOWN,
         }
     }
 
@@ -217,6 +221,7 @@ impl ErrorInfo {
             class: code.class().id(),
             need: 0,
             retry_after_ms,
+            stage: stage::UNKNOWN,
         }
     }
 }
@@ -270,5 +275,96 @@ mod tests {
         let back: ErrorInfo = serde_json::from_str(&json).unwrap();
         assert_eq!(back, e);
         assert_eq!(back.class, ErrorClass::Retryable.id());
+    }
+}
+
+/// 错误发生在哪一段（2.5.0）。`ErrorInfo.stage` / `ErrorReply.stage` 的取值域。
+///
+/// 这是**分类字段**，与 §14 的九项超时预算不做一一对应；映射见
+/// [`stage_for_phase`] 与 §14 的表格。
+pub mod stage {
+    pub const UNKNOWN: u8 = 0;
+    pub const CONNECT: u8 = 1;
+    pub const TLS: u8 = 2;
+    pub const HANDSHAKE: u8 = 3;
+    pub const CHANNEL: u8 = 4;
+    pub const REQUEST: u8 = 5;
+    pub const MEDIA: u8 = 6;
+    pub const FILE: u8 = 7;
+    pub const CLIPBOARD: u8 = 8;
+    pub const AUDIO: u8 = 9;
+    pub const INPUT: u8 = 10;
+}
+
+/// 超时阶段 → 错误 `stage` 的映射（§14 的预算表与本节同步）。
+pub fn stage_for_phase(phase: crate::timeouts::TimeoutPhase) -> u8 {
+    use crate::timeouts::TimeoutPhase as P;
+    match phase {
+        P::Connect => stage::CONNECT,
+        P::Tls => stage::TLS,
+        P::HelloChallenge | P::ChallengeAuth | P::AuthWelcome => stage::HANDSHAKE,
+        P::ChannelHello => stage::CHANNEL,
+        P::ControlRequest => stage::REQUEST,
+    }
+}
+
+impl ErrorInfo {
+    /// 带阶段身份的错误。
+    pub fn with_stage(code: ErrorCode, stage: u8) -> Self {
+        Self {
+            code: code.code(),
+            class: code.class().id(),
+            need: 0,
+            retry_after_ms: 0,
+            stage,
+        }
+    }
+
+    /// 超时错误：`code = 7`，`stage` 由阶段推出。**超时错误必须带 `stage`。**
+    pub fn timeout(phase: crate::timeouts::TimeoutPhase) -> Self {
+        Self::with_stage(ErrorCode::Timeout, stage_for_phase(phase))
+    }
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+    use crate::timeouts::TimeoutPhase;
+
+    #[test]
+    fn timeout_errors_always_carry_a_stage() {
+        for phase in [
+            TimeoutPhase::Connect,
+            TimeoutPhase::Tls,
+            TimeoutPhase::HelloChallenge,
+            TimeoutPhase::ChallengeAuth,
+            TimeoutPhase::AuthWelcome,
+            TimeoutPhase::ChannelHello,
+            TimeoutPhase::ControlRequest,
+        ] {
+            let info = ErrorInfo::timeout(phase);
+            assert_eq!(info.code, ErrorCode::Timeout.code());
+            assert_ne!(info.stage, stage::UNKNOWN, "{phase:?} 必须映射到具体阶段");
+        }
+        assert_eq!(stage_for_phase(TimeoutPhase::Connect), stage::CONNECT);
+        assert_eq!(stage_for_phase(TimeoutPhase::Tls), stage::TLS);
+        assert_eq!(
+            stage_for_phase(TimeoutPhase::ChallengeAuth),
+            stage::HANDSHAKE
+        );
+        assert_eq!(stage_for_phase(TimeoutPhase::ChannelHello), stage::CHANNEL);
+        assert_eq!(
+            stage_for_phase(TimeoutPhase::ControlRequest),
+            stage::REQUEST
+        );
+    }
+
+    #[test]
+    fn stage_defaults_to_unknown_for_old_peers() {
+        let info: ErrorInfo =
+            serde_json::from_str(r#"{"code":7,"class":3,"need":0,"retry_after_ms":0}"#).unwrap();
+        assert_eq!(info.stage, stage::UNKNOWN);
+        let info = ErrorInfo::new(ErrorCode::Busy);
+        assert_eq!(info.stage, stage::UNKNOWN);
     }
 }

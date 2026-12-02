@@ -697,6 +697,7 @@ mod tests {
                 class: 1,
                 need: 0,
                 retry_after_ms: 250,
+                stage: 0,
             }),
             ControlMessage::VideoStop(VideoStop { display: 1 }),
             ControlMessage::RequestKeyframe(RequestKeyframe {
@@ -828,11 +829,13 @@ mod tests {
             ControlMessage::Ping(Ping {
                 seq: 10,
                 ts_ms: 1_700_000_000_000,
+                nonce: 11,
             }),
             ControlMessage::Pong(Pong {
                 seq: 10,
                 ts_ms: 1_700_000_000_001,
                 rtt_ms: 1,
+                nonce: 11,
             }),
             ControlMessage::Resume(Resume {
                 ticket_id: 1,

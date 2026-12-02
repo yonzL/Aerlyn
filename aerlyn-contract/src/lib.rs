@@ -93,6 +93,12 @@ pub const FEATURE_REF_INVALIDATION: u64 = 1 << 57;
 pub const FEATURE_FEC_TAIL: u64 = 1 << 58;
 /// Reed-Solomon erasure parity (2.4.0).
 pub const FEATURE_FEC_RS: u64 = 1 << 59;
+/// QUIC DATAGRAM planes (2.5.0).
+pub const FEATURE_DATAGRAM: u64 = 1 << 50;
+/// 1100 B DATAGRAM MTU (2.5.0).
+pub const FEATURE_MTU1100: u64 = 1 << 51;
+/// Single-stream transport (2.5.0).
+pub const FEATURE_SINGLE_STREAM: u64 = 1 << 52;
 
 /// 视频能力位登记表：`(名称, 位)`。
 pub const VIDEO_BITS: &[(&str, u64)] = &[
@@ -123,6 +129,9 @@ pub const FEATURE_BITS: &[(&str, u64)] = &[
     ("FEATURE_REF_INVALIDATION", FEATURE_REF_INVALIDATION),
     ("FEATURE_FEC_TAIL", FEATURE_FEC_TAIL),
     ("FEATURE_FEC_RS", FEATURE_FEC_RS),
+    ("FEATURE_DATAGRAM", FEATURE_DATAGRAM),
+    ("FEATURE_MTU1100", FEATURE_MTU1100),
+    ("FEATURE_SINGLE_STREAM", FEATURE_SINGLE_STREAM),
 ];
 
 /// 固定长度登记表：`(名称, 字节数)`。

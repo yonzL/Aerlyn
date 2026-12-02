@@ -30,6 +30,7 @@ pub mod fragment;
 pub mod handshake;
 pub mod idempotency;
 pub mod input;
+pub mod liveness;
 pub mod machine;
 pub mod media;
 pub mod memory;
@@ -61,12 +62,14 @@ pub use audio::{
 };
 pub use capabilities::{CodecAbility, PreferCodec, SupportedDecoding, SupportedEncoding};
 pub use caps::{
-    bit_for, from_bits as video_caps_from_bits, FeatureCaps, VideoCaps, FEATURE_BANDWIDTH,
-    FEATURE_CLIP_ORIGIN, FEATURE_DISPLAY_MODES, FEATURE_FEC_RS, FEATURE_FEC_TAIL,
+    bit_for, caps_for_tcp, from_bits as video_caps_from_bits, required_transport,
+    transport_requirements_met, FeatureCaps, VideoCaps, FEATURE_BANDWIDTH, FEATURE_CLIP_ORIGIN,
+    FEATURE_DATAGRAM, FEATURE_DISPLAY_MODES, FEATURE_FEC_RS, FEATURE_FEC_TAIL,
     FEATURE_FILE_BROWSER, FEATURE_FILE_CLIPBOARD, FEATURE_FPS15, FEATURE_IME_INPUT,
-    FEATURE_KEYBOARD_LAYOUT, FEATURE_PEN_INPUT, FEATURE_PREVIEW, FEATURE_PRIVACY,
-    FEATURE_REF_INVALIDATION, FEATURE_RESOLUTION_PREF, FEATURE_SEMANTIC_CURSOR, FEATURE_TEXT_INPUT,
-    VIDEO_AV1, VIDEO_H264, VIDEO_H265, VIDEO_RAW, VIDEO_VP8, VIDEO_VP9,
+    FEATURE_KEYBOARD_LAYOUT, FEATURE_MTU1100, FEATURE_PEN_INPUT, FEATURE_PREVIEW, FEATURE_PRIVACY,
+    FEATURE_REF_INVALIDATION, FEATURE_RESOLUTION_PREF, FEATURE_SEMANTIC_CURSOR,
+    FEATURE_SINGLE_STREAM, FEATURE_TEXT_INPUT, TRANSPORT_FEATURES, VIDEO_AV1, VIDEO_H264,
+    VIDEO_H265, VIDEO_RAW, VIDEO_VP8, VIDEO_VP9,
 };
 pub use channel::{
     Frame, CH_AUDIO, CH_CLIPBOARD, CH_CONTROL, CH_CURSOR, CH_FEEDBACK, CH_FILE, CH_INPUT, CH_VIDEO,
@@ -82,7 +85,7 @@ pub use data::{
     AudioHeader, ClipAck, ClipDataHeader, CursorPos, CursorState, FileAck, FileChunkHeader,
     InputBatch, InputError, InputEvent, MAX_INPUT_EVENTS, MAX_INPUT_TEXT,
 };
-pub use error::{ErrorClass, ErrorCode, ErrorInfo};
+pub use error::{stage, stage_for_phase, ErrorClass, ErrorCode, ErrorInfo};
 pub use ext::{ExtError, Extension, Extensions, MAX_EXTENSIONS, MAX_EXT_BYTES};
 pub use fec::{FecError, FecRs, GF_POLY, MAX_RS_DATA, MAX_RS_PARITY};
 pub use fragment::{
@@ -98,6 +101,10 @@ pub use idempotency::{
     Admit, IdempotencyTable, DEFAULT_IDEMPOTENCY_CAPACITY, DEFAULT_IDEMPOTENCY_WINDOW_MS,
 };
 pub use input::{merge as merge_input, phase as input_phase, InputQueue, PushResult};
+pub use liveness::{
+    InboundPingLimiter, LivenessMonitor, Probe, DEFAULT_LIVENESS_WINDOW_MS,
+    DEFAULT_MAX_INBOUND_PINGS_PER_SEC, DEFAULT_MAX_MISSED,
+};
 pub use machine::{FileTask, MachineError, ResumeSnapshot, SessionMachine, Side, VideoSession};
 pub use media::{
     frame_flags, validate_extradata, ConfigError, FrameError, FrameHeader, MediaError, MediaHeader,
