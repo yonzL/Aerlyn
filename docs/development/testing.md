@@ -32,6 +32,14 @@ cargo doc --no-deps --offline
 `msrv` job（Rust 1.85.0，只做 `cargo check`）只在手动触发与每周计划里跑：
 `Cargo.toml` 的 `rust-version = "1.85"` 在历史上没人实测过，它单独看、不阻塞主线。
 
+### 工具链策略：gate 跟 stable
+
+gate 用的就是 runner 上的 **stable**，不钉版本。好处是不用维护钉点，坏处是新 stable 带来的新 clippy lint 会让门禁变红——
+**这是有意的**：新 lint 变红时按 lint 改代码，不用 `#[allow]` 绕过（绕过一个就等于关掉一条静态检查）。
+
+首次运行的实例：clippy 1.100 的 `needless_range_loop` 抓到了 `src/video_datagram.rs` 里一个用下标的 XOR 恢复循环，
+而开发机的 clippy 1.99 不报。这就是“本地全绿不等于对”——本地工具链版本与 CI 不一致时，以 CI 为准。
+
 协议一致性测试通过 `include_str!` 读取**唯一权威规范**与四份审计/需求快照：
 
 - `docs/architecture/protocol.md`（wire 线格式/状态机/常量；`SPEC` 基线）
