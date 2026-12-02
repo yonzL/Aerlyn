@@ -1,17 +1,17 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.1.0（wire 400）
+title: Aerlyn Wire 协议规范 2.2.0（wire 400）
 status: active
-version: 2.1.0
+version: 2.2.0
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.1.0
+# Aerlyn Wire 协议规范 2.2.0
 
-Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.1.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 只新增 `PermissionChanged` 与错误码 14，线格式的既有字段与 1.2.3 逐字节相同。
+Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.2.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
 **只有本文的数值与布局是规范性的。** 常量名指向 `src/` 中的定义处，便于逐条核对。
 
@@ -302,6 +302,10 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 | 46 | `FEATURE_BANDWIDTH` | 逐 peer 带宽预算 |
 | 47 | `FEATURE_FILE_BROWSER` | 文件浏览 |
 | 48 | `FEATURE_FILE_CLIPBOARD` | 文件剪贴板 |
+| 53 | `FEATURE_IME_INPUT` | IME 合成/提交/取消事件 |
+| 54 | `FEATURE_PEN_INPUT` | 笔输入事件 |
+| 55 | `FEATURE_KEYBOARD_LAYOUT` | `KeyboardLayout` 声明 |
+| 56 | `FEATURE_CLIP_ORIGIN` | `ClipOffer.origin` 回环抑制 |
 
 其余位由实现按产品策略分配并在同一字段协商；**未知位必须原样保留**，不得因存在未知位而拒绝会话。旧端忽略未实现的功能位，新端只打开已实现的功能位；功能位不得用来替代协议版本判断。
 
@@ -321,6 +325,8 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 - **永不复用位号**：即使某个功能废弃，其位号也不得重新分配，只标为废弃；
 - **每位一行**：没有本节表行、没有 contract 常量、没有 sync 断言的位不算已分配；
 - **区段归位**：40–49 是 1.2.x 已分配的功能位；50–52 预留给 2.5 的传输硬门（`FEATURE_DATAGRAM` / `FEATURE_MTU1100` / `FEATURE_SINGLE_STREAM`，规划中，见 [2.0 路线图](../design/2.0-roadmap.md) §9）；53 起按交付顺序分配，新位不得插进已用区段的空隙。
+
+2.2.0 分配了 53–56 四个输入/剪贴板功能位；发送新事件类型前必须确认对端声明了对应位（旧端遇到未知事件 kind 会丢掉**整批**输入）。
 
 ### 5.2 编解码能力描述
 
@@ -484,10 +490,29 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 | 3 | Button | `down u8`（flags 位）、`button u8`、`x i32`、`y i32` | 11 |
 | 4 | Wheel | `delta i32`、`pan i32`、`x i32`、`y i32` | 18 |
 | 5 | Key | `down u8`（flags 位）、`vk u16`、`scan u32`、`chr u32`、`mods u16` | 14 |
-| 6 | Text | `len u8`、`utf8[len]`（截断到 255 B） | 3+len |
+| 6 | Text | `len u8`、`utf8[len]`（按**字符边界**截断到 255 B） | 3+len |
 | 7 | Touch | `id u8`、`phase u8`、`x u16`、`y u16` | 8 |
+| 8 | ImePreedit | `len u8`、`utf8[len]`（同 Text 的截断规则） | 3+len |
+| 9 | ImeCommit | `len u8`、`utf8[len]` | 3+len |
+| 10 | ImeCancel | 无 | 2 |
+| 11 | Pen | `id u8`、`phase u8`、`x i32`、`y i32`、`pressure u16`、`tilt_x i16`、`tilt_y i16`、`buttons u8` | 19 |
 
 鼠标按下/抬起的 `down` 存在 `flags` 字节里（bit0），`button` 字段紧跟其后。`mods` 为修饰键位图。`Text` 用于 IME 合成结果，按 UTF-8 边界截断。
+
+`Touch.phase` / `Pen.phase`：`0` down、`1` move、`2` up、`3` cancel。`Pen.pressure` 是 0…65535 的归一化压感，`tilt_x`/`tilt_y` 单位 0.01 度（`-9000…9000`），`buttons` 为笔侧键位图。
+
+事件 kind 8–11 是 2.2.0 新增，分别要求 `FEATURE_IME_INPUT`（8/9/10）与 `FEATURE_PEN_INPUT`（11）。**未协商就发送是协议错误**：旧端的解码器会把未知 kind 当成 `BadKind`，丢掉整批输入。
+
+#### 合并规则（2.2.0，规范性）
+
+发送端可以在入队时合并相邻事件，合并后必须与逐条注入等价：
+
+- 只有**同类型 + 同修饰 + 同触点集合**才能合并；`Touch`/`Pen` 还要求同 `id`、同 `phase` 且都是 `MOVE`，`Pen` 还要求同 `buttons`；
+- 按键、按钮、滚轮边沿**永不合并**（边沿丢失就是丢事件）；
+- 相对位移（`MoveRel`）可以求和，但溢出 i32 时**停止合并**并保留两条，不得回绕；
+- 队列溢出时先为所有按下中的按键/按钮/触点/笔生成释放事件并发出，再报告溢出；新事件可以丢弃，已在队列里的事件不得丢。
+
+这些规则由 `crate::input::merge` / `InputQueue` 实现，可独立验收。
 
 ### 7.3 注入语义
 
@@ -610,8 +635,9 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 - 单条目 1 B – 16 MiB（`MAX_CLIP_BYTES`）；
 - 默认块 256 KiB（`DEFAULT_CLIP_BLOCK`），credit 4（`DEFAULT_CLIP_CREDIT`）；
-- **聚合预算 ≤ 64 MiB**：同一会话内所有未完成条目之和超限必须拒绝（`70` ClipboardTooLarge）；
-- `seq` 单调，接收方丢弃旧 `seq`；`ClipAck.received_upto` 语义同文件平面（连续前缀）。
+- **聚合预算 ≤ 64 MiB**：同一会话内所有未完成条目之和超限必须拒绝（`70` ClipboardTooLarge）；该预算按**跨消息累计**计算（`ClipBudget`），只由 `ClipDone`（或宿主超时）释放，新 `seq` 不释放旧条目；同时未完成条目最多 32 条；
+- `seq` 单调，接收方丢弃旧 `seq`；`ClipAck.received_upto` 语义同文件平面（连续前缀）；
+- **来源标记**（2.2.0，`FEATURE_CLIP_ORIGIN`）：`ClipOffer.origin` 为 `0` 未知 / `1` 本端用户 / `2` 对端注入。值为 `2` 的内容**不得**再回送给对端，否则两端会互相回环；未知来源按 1.x 行为处理（仍可回送）。
 
 ---
 
@@ -674,14 +700,14 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 ### 12.1 编码
 
-控制面载荷是 UTF-8 JSON，消息身份由 JSON 内的 `type` 字符串决定（serde tag），**没有数字类型号**。注册表共 56 项：
+控制面载荷是 UTF-8 JSON，消息身份由 JSON 内的 `type` 字符串决定（serde tag），**没有数字类型号**。注册表共 59 项：
 
 ```
 AudioStart AudioStop Auth Bye Challenge ChannelHello ChannelWelcome
 ClipAccept ClipDone ClipOffer ClipPull CodecConfig ControlOwner DecodeError
-DisplayChanged DisplayList Error FileAccept FileCancel FileDelete FileDone
+DisplayChanged DisplayList DisplayMode DisplayModeResult Error FileAccept FileCancel FileDelete FileDone
 FileError FileGet FileList FileListing FileMeta FileMkdir FileOffer FileRename
-Hello HostStats InputConfig InputState InputStatus Ok PermissionChanged Ping PlanePriorities Pong PreviewSubscription PrivacyState
+Hello HostStats InputConfig InputState InputStatus KeyboardLayout Ok PermissionChanged Ping PlanePriorities Pong PreviewSubscription PrivacyState
 Rejected RequestKeyframe Resume ResumeResult Saved Screenshot SendCad
 SessionEnded SessionInfo ShareRequest VideoAdjusted VideoConfig VideoReady
 VideoStop Welcome
@@ -695,8 +721,8 @@ VideoStop Welcome
 
 | 方向 | 消息 |
 |---|---|
-| C→H | Hello, Auth, Resume, ChannelHello, VideoConfig, VideoStop, RequestKeyframe, InputConfig, DecodeError, FileOffer, FileGet, FileList, FileCancel, ClipPull, AudioStart, AudioStop, Screenshot, SendCad, FileMkdir, FileDelete, FileRename, PreviewSubscription, ShareRequest |
-| H→C | Challenge, Welcome, ResumeResult, ChannelWelcome, Rejected, VideoReady, CodecConfig, VideoAdjusted, DisplayList, DisplayChanged, InputState, InputStatus, HostStats, Saved, SessionInfo, SessionEnded, ControlOwner, PrivacyState, PermissionChanged, FileAccept, FileMeta, FileListing |
+| C→H | Hello, Auth, Resume, ChannelHello, VideoConfig, VideoStop, RequestKeyframe, InputConfig, DecodeError, FileOffer, FileGet, FileList, FileCancel, ClipPull, AudioStart, AudioStop, Screenshot, SendCad, FileMkdir, FileDelete, FileRename, PreviewSubscription, ShareRequest, KeyboardLayout, DisplayMode |
+| H→C | Challenge, Welcome, ResumeResult, ChannelWelcome, Rejected, VideoReady, CodecConfig, VideoAdjusted, DisplayList, DisplayChanged, InputState, InputStatus, HostStats, Saved, SessionInfo, SessionEnded, ControlOwner, PrivacyState, PermissionChanged, DisplayModeResult, FileAccept, FileMeta, FileListing |
 | 双向 | Bye, Error, Ok, Ping, Pong, PlanePriorities, ClipOffer, ClipAccept, ClipDone, FileDone, FileError |
 
 表中未列出的名字一律视为非法方向并报 `WrongDirection`。
@@ -771,9 +797,46 @@ VideoStop Welcome
 - **审计**：权限变更与控制权转移（`ControlOwner`）都必须留痕，上限 64 条，超出丢最旧；
 - **限流身份**：同一凭证/来源连续失败进冷却时回 `Error{14 TooManyAttempts}`，必带 `retry_after_ms`；冷却期内新的失败请求**不得**延长冷却；限流表满时拒绝新 key，不驱逐活跃记录。
 
+### 12.4.3 DisplayMode / DisplayModeResult（2.2.0）
+
+`DisplayMode`（C→H）：`{req_id u32, display_key u64, width u16, height u16, fps u16, scale u16}`；`DisplayModeResult`（H→C）：`{req_id, accepted bool, display_key, width, height, fps, scale}`。
+
+- `req_id` 成对回显；`display_key` 必须与请求一致，不一致即协议错误（不得「猜一个」应用）；
+- 取值域：宽高 1…8192、`fps` 1…240、`scale` 25…400；超出即 `Error{8}`；
+- `DisplayMode.display_key = 0`（未知身份）不得用于模式请求；
+- 能力位复用 `FEATURE_DISPLAY_MODES`（bit 41）与 `FEATURE_RESOLUTION_PREF`（bit 44），不新增位；
+- 角色偏好按 `display_key` 持久化由宿主负责；`accepted = false` 时四元组是**回退后实际生效**的值，客户端不得据此改写自己的偏好。
+
+### 12.4.4 KeyboardLayout（2.2.0）
+
+`KeyboardLayout`（C→H）：`{req_id u32, layout String, variant String}`，要求 `FEATURE_KEYBOARD_LAYOUT`。
+
+- `layout`/`variant` 只允许 `[A-Za-z0-9-_]`，每条 ≤ 64 B，`layout` 不得为空；
+- 主机不支持该布局时回 `Error{2}`，**不得**静默按默认布局注入；
+- 布局只影响 `vk`/`scan` 的解释，不改事件编码。
+
+### 12.4.5 侧效幂等与`op_id`（2.2.0）
+
+`FileMkdir` / `FileDelete` / `FileRename` / `SendCad` 可携带可选 `op_id u32`。
+
+- 主机在窗口内（建议 300 s / 128 条）对同 `op_id` **返回首次结果而不重复执行**；
+- 首次执行尚未出结果就收到重放时，回 `Error{36 OutcomeUnknown}`（可能已生效，不得自动重试）；
+- 幂等表满且无过期条目可回收时，回 `Error{5 Busy}` 并**拒绝执行**，不得在不保证幂等的前提下执行侧效；
+- 表只回收过期条目，不驱逐活跃记录。
+
 ### 12.5 目录浏览
 
 `FileList`（C→H，`dir` + `limit`）→ `FileListing`（H→C，条目数组 + 是否还有更多）。条目含名字、类型、大小、修改时间。`FileGet` 用于请求一个文件的内容下载：host 先回 `FileMeta`，随后按 `offset` 发送 `FILE_CHUNK`；条目元数据浏览应使用 `FileList`。`FileList` 分页由客户端按 `limit` 自行循环，协议不提供游标。
+
+**路径边界（2.2.0）**：协议层只做拒绝式的下限校验，不做字符串改写：
+
+| 检查 | 规则 |
+|---|---|
+| 目录 | 非空、≤ 4096 B、不含 NUL、任何 `..` 组件（`/` 与 `\` 都当分隔符） |
+| 文件名 | 同上，且必须是**单级**名字（不含分隔符） |
+| 越界 | 一律 `Error{8}`；宿主可再映射成 `33 PathInvalid` |
+
+归一化、符号链接策略、大小写与驱动器映射仍由宿主定义，但宿主不能因此跳过上表。
 
 ### 12.6 文件协商消息字段
 
@@ -821,6 +884,7 @@ VideoStop Welcome
 | 33 | `PathInvalid` | Fatal |
 | 34 | `ShaMismatch` | NeedsUser |
 | 35 | `ResumeMetaMismatch` | Fatal |
+| 36 | `OutcomeUnknown` | NeedsUser |
 | 50 | `CodecUnsupported` | NeedsUser |
 | 51 | `VideoStalled` | Fatal |
 | 52 | （保留，不得复用） | — |
@@ -918,5 +982,5 @@ VideoStop Welcome
 6. 音频 5 s 空闲后重锚，`clock_skew_ppm` 有值；
 7. `PlanePriorities` 双向 ack 成对，`AdaptivePriorities` 不把 control 降档；
 8. 所有超时按 §14 的预算触发并有日志；
-9. 错误码表 34 项可往返映射（`code → 名称 → code`）；
+9. 错误码表 35 项可往返映射（`code → 名称 → code`）；
 10. 未知 `type` / 未知 TLV 不引起断开。

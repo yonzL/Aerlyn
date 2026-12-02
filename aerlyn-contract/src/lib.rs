@@ -79,6 +79,14 @@ pub const FEATURE_FILE_BROWSER: u64 = 1 << 47;
 pub const FEATURE_FILE_CLIPBOARD: u64 = 1 << 48;
 /// Feature bit for `CURSOR_STATE`.
 pub const FEATURE_SEMANTIC_CURSOR: u64 = 1 << 49;
+/// IME composition events (2.2.0).
+pub const FEATURE_IME_INPUT: u64 = 1 << 53;
+/// Pen input events (2.2.0).
+pub const FEATURE_PEN_INPUT: u64 = 1 << 54;
+/// `KeyboardLayout` declaration (2.2.0).
+pub const FEATURE_KEYBOARD_LAYOUT: u64 = 1 << 55;
+/// `ClipOffer.origin` loop suppression (2.2.0).
+pub const FEATURE_CLIP_ORIGIN: u64 = 1 << 56;
 
 /// 视频能力位登记表：`(名称, 位)`。
 pub const VIDEO_BITS: &[(&str, u64)] = &[
@@ -102,6 +110,10 @@ pub const FEATURE_BITS: &[(&str, u64)] = &[
     ("FEATURE_FILE_BROWSER", FEATURE_FILE_BROWSER),
     ("FEATURE_FILE_CLIPBOARD", FEATURE_FILE_CLIPBOARD),
     ("FEATURE_SEMANTIC_CURSOR", FEATURE_SEMANTIC_CURSOR),
+    ("FEATURE_IME_INPUT", FEATURE_IME_INPUT),
+    ("FEATURE_PEN_INPUT", FEATURE_PEN_INPUT),
+    ("FEATURE_KEYBOARD_LAYOUT", FEATURE_KEYBOARD_LAYOUT),
+    ("FEATURE_CLIP_ORIGIN", FEATURE_CLIP_ORIGIN),
 ];
 
 /// 固定长度登记表：`(名称, 字节数)`。

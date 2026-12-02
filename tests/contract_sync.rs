@@ -90,6 +90,13 @@ fn feature_bits_are_fully_registered() {
             "FEATURE_SEMANTIC_CURSOR",
             aerlyn_wire::FEATURE_SEMANTIC_CURSOR,
         ),
+        ("FEATURE_IME_INPUT", aerlyn_wire::FEATURE_IME_INPUT),
+        ("FEATURE_PEN_INPUT", aerlyn_wire::FEATURE_PEN_INPUT),
+        (
+            "FEATURE_KEYBOARD_LAYOUT",
+            aerlyn_wire::FEATURE_KEYBOARD_LAYOUT,
+        ),
+        ("FEATURE_CLIP_ORIGIN", aerlyn_wire::FEATURE_CLIP_ORIGIN),
     ]
     .into_iter()
     .map(|(n, b)| (n.to_owned(), b))

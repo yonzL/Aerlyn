@@ -95,7 +95,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 
 | ID | 需求 | 代码证据 | 验收 |
 |---|---|---|---|
-| AW-REQ-020 | `ControlMessage` 有 56 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
+| AW-REQ-020 | `ControlMessage` 有 59 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
 | AW-REQ-021 | JSON 使用 `type` 字段分派；`to_json` 生成同一 tag；未知类型原样回写。 | `message.rs` | `full_control_registry_roundtrip` |
 | AW-REQ-022 | control 类型表、`type_name`、分派由同一张表生成；新增类型不得只改一处。 | `control_dispatch!` | `protocol_spec_control_registry_matches_code`、`full_control_registry_roundtrip` |
 | AW-REQ-023 | 状态机必须按方向表拒绝错误方向；`Unknown` 在状态机中静默忽略，不得 panic。 | `src/machine.rs`、`direction_allowed` | `machine` 方向/Unknown 测试 |
@@ -154,6 +154,17 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 | AW-REQ-066 | host 在消息入口按权限表强制，越权回 `Error{3}`；已入队侧效动作在下发前按当前 revision 复核。 | `required_permission`、`denied_reply`、`ActionQueue::reauthorize` | 越权/复核测试 |
 | AW-REQ-067 | 恢复后必须带 `ResumeResult.permission_revision` 快照，缺失或落后以 `Bye{3}` 拒绝；快照前不得注入输入。 | `SessionMachine::check_resume_permissions`、`input_allowed` | 恢复权限门禁测试 |
 | AW-REQ-068 | 同一凭证连续失败进入冷却回 `Error{14 TooManyAttempts}` 且必带 `retry_after_ms`；冷却不被新失败延长；表满拒新 key。 | `RateLimiter` | `cooldown_is_not_extended_by_new_failures`、`full_rate_limit_table_rejects_new_keys_instead_of_evicting` |
+
+### 3.9 输入、显示与剪贴板（2.2.0）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-069 | 输入事件 kind 8–11（IME preedit、commit、cancel、笔）只能在对端声明 `FEATURE_IME_INPUT` / `FEATURE_PEN_INPUT` 后发送；文本按字符边界截断到 255 B。 | `src/data.rs`、`InputEvent::required_feature` | `ime_and_pen_events_roundtrip`、`long_text_is_truncated_on_a_char_boundary` |
+| AW-REQ-070 | 输入合并规则：仅同类同修饰同触点可合并，边沿永不合并，相对位移溢出停止合并，队列溢出先释放按下态。 | `src/input.rs` | `src/input.rs` 6 个单测 |
+| AW-REQ-071 | `DisplayMode` / `DisplayModeResult` 的 `req_id` 成对回显，`display_key` 不匹配即拒绝；宽高 ≤ 8192、fps ≤ 240、scale 25–400。 | `src/control.rs`、`machine.rs` | 显示模式用例 |
+| AW-REQ-072 | 剪贴板来源标记 `origin`：值为 `2` 的内容不回送；会话聚合预算 64 MiB 跨条累计，同时未完成 ≤ 32 条。 | `src/clipboard.rs`、`ClipOffer::should_echo_back` | `src/clipboard.rs` 4 个单测 |
+| AW-REQ-073 | 侧效 `op_id` 幂等：窗口内重放返回首次结果；未出结果回 `OutcomeUnknown`；表满回 `Busy` 且不执行。 | `src/idempotency.rs`、`SessionMachine::complete_op` | `src/idempotency.rs` 4 个单测 |
+| AW-REQ-074 | 文件浏览路径下限校验：非空、≤ 4096 B、无 NUL、无 `..` 组件；文件名必须单级。 | `src/path.rs` | `src/path.rs` 4 个单测 |
 
 ### 3.8 能力位与扩展状态
 

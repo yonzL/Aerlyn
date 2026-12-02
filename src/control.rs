@@ -356,6 +356,16 @@ impl ClipItem {
     }
 }
 
+/// 剪贴板条目的来源（`ClipOffer.origin`，2.2.0），用于抑制写入回环。
+pub mod clip_origin {
+    /// 未知来源（1.x 对端不带该字段时的缺省）。
+    pub const UNKNOWN: u8 = 0;
+    /// 本端用户主动复制产生。
+    pub const LOCAL: u8 = 1;
+    /// 由对端注入产生（不要再回送给对端）。
+    pub const PEER: u8 = 2;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[non_exhaustive]
 pub struct ClipOffer {
@@ -363,6 +373,9 @@ pub struct ClipOffer {
     /// 1 = client，2 = host。
     pub owner: u8,
     pub items: Vec<ClipItem>,
+    /// 来源标记（`clip_origin::*`，2.2.0）；`0` 表示未声明。
+    #[serde(default)]
+    pub origin: u8,
 }
 
 impl ClipOffer {
@@ -370,9 +383,19 @@ impl ClipOffer {
         self.items.iter().map(|item| u64::from(item.size)).sum()
     }
 
+    /// 是否应把这份内容继续同步回去：来源是 `PEER` 的内容不回送，
+    /// 否则两端会互相回环。来源未知时按 1.x 行为（回送），
+    /// 但只在双方都声明了 `FEATURE_CLIP_ORIGIN` 时才该判断。
+    pub fn should_echo_back(&self) -> bool {
+        self.origin != clip_origin::PEER
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.items.is_empty() {
             return Err("clipboard offer has no items");
+        }
+        if self.origin > clip_origin::PEER {
+            return Err("unknown clipboard origin");
         }
         if self.total_bytes() > MAX_CLIP_TOTAL_BYTES {
             return Err("clipboard aggregate exceeds 64 MiB");
@@ -586,6 +609,9 @@ pub struct Saved {
 #[non_exhaustive]
 pub struct SendCad {
     pub display: u8,
+    /// 幂等键（2.2.0）：同 `op_id` 在窗口内只执行一次。
+    #[serde(default)]
+    pub op_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -593,6 +619,9 @@ pub struct SendCad {
 pub struct FileMkdir {
     pub req_id: u32,
     pub dir: String,
+    /// 幂等键（2.2.0）。
+    #[serde(default)]
+    pub op_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -603,6 +632,9 @@ pub struct FileDelete {
     pub name: String,
     #[serde(default)]
     pub recycle: bool,
+    /// 幂等键（2.2.0）。
+    #[serde(default)]
+    pub op_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -612,6 +644,9 @@ pub struct FileRename {
     pub dir: String,
     pub from: String,
     pub to: String,
+    /// 幂等键（2.2.0）。
+    #[serde(default)]
+    pub op_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -696,6 +731,155 @@ impl PreviewSubscription {
             return Err("preview quality out of range");
         }
         Ok(())
+    }
+}
+
+/// 键盘布局声明（C→H，2.2.0）：告诉主机注入端按什么布局解释 `vk`/`scan`。
+///
+/// 布局串采用 BCP 47 子集（`[A-Za-z0-9-]`，≤ `MAX_KEYBOARD_LAYOUT_LEN` B）。
+/// 主机不支持某个布局时回 `Error{2}`；**不得**静默按默认布局注入。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
+pub struct KeyboardLayout {
+    pub req_id: u32,
+    pub layout: String,
+    #[serde(default)]
+    pub variant: String,
+}
+
+impl KeyboardLayout {
+    pub fn new(req_id: u32, layout: impl Into<String>) -> Self {
+        Self {
+            req_id,
+            layout: layout.into(),
+            variant: String::new(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.layout.is_empty() || self.layout.len() > MAX_KEYBOARD_LAYOUT_LEN {
+            return Err("KeyboardLayout.layout must be 1..=64 bytes");
+        }
+        if self.variant.len() > MAX_KEYBOARD_LAYOUT_LEN {
+            return Err("KeyboardLayout.variant too long");
+        }
+        for part in [&self.layout, &self.variant] {
+            if !part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Err("KeyboardLayout must be BCP 47 style [A-Za-z0-9-_]");
+            }
+        }
+        Ok(())
+    }
+}
+
+pub const MAX_KEYBOARD_LAYOUT_LEN: usize = 64;
+
+/// 显示模式请求（C→H，2.2.0）：按 `display_key` 请求分辨率/刷新率/缩放。
+///
+/// 能力位复用 `FEATURE_DISPLAY_MODES`（bit 41）与 `FEATURE_RESOLUTION_PREF`
+/// （bit 44），不另造新位；主机用 `DisplayModeResult` 回执实际生效四元组。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
+pub struct DisplayMode {
+    pub req_id: u32,
+    pub display_key: u64,
+    pub width: u16,
+    pub height: u16,
+    pub fps: u16,
+    /// 缩放百分比（100 = 原生）。
+    pub scale: u16,
+}
+
+/// 显示模式回执（H→C，2.2.0）：`req_id` 成对回显，`display_key` 不匹配即拒绝。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
+pub struct DisplayModeResult {
+    pub req_id: u32,
+    pub accepted: bool,
+    pub display_key: u64,
+    pub width: u16,
+    pub height: u16,
+    pub fps: u16,
+    pub scale: u16,
+}
+
+/// 显示模式的取值域；超出即 `Error{8 ProtocolError}`。
+pub const DISPLAY_MAX_DIM: u16 = 8_192;
+pub const DISPLAY_MAX_FPS: u16 = 240;
+pub const DISPLAY_SCALE_MIN: u16 = 25;
+pub const DISPLAY_SCALE_MAX: u16 = 400;
+
+fn validate_display_quadruple(
+    width: u16,
+    height: u16,
+    fps: u16,
+    scale: u16,
+) -> Result<(), &'static str> {
+    if width == 0 || height == 0 || width > DISPLAY_MAX_DIM || height > DISPLAY_MAX_DIM {
+        return Err("display mode dimensions out of range");
+    }
+    if fps == 0 || fps > DISPLAY_MAX_FPS {
+        return Err("display mode fps out of range");
+    }
+    if !(DISPLAY_SCALE_MIN..=DISPLAY_SCALE_MAX).contains(&scale) {
+        return Err("display mode scale out of range");
+    }
+    Ok(())
+}
+
+impl DisplayMode {
+    pub fn new(
+        req_id: u32,
+        display_key: u64,
+        width: u16,
+        height: u16,
+        fps: u16,
+        scale: u16,
+    ) -> Self {
+        Self {
+            req_id,
+            display_key,
+            width,
+            height,
+            fps,
+            scale,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.display_key == 0 {
+            return Err("DisplayMode.display_key must be non-zero");
+        }
+        validate_display_quadruple(self.width, self.height, self.fps, self.scale)
+    }
+}
+
+impl DisplayModeResult {
+    /// 由请求与实际生效值构造（`accepted = false` 时四元组是回退后的实际值）。
+    pub fn new(
+        request: &DisplayMode,
+        accepted: bool,
+        width: u16,
+        height: u16,
+        fps: u16,
+        scale: u16,
+    ) -> Self {
+        Self {
+            req_id: request.req_id,
+            accepted,
+            display_key: request.display_key,
+            width,
+            height,
+            fps,
+            scale,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        validate_display_quadruple(self.width, self.height, self.fps, self.scale)
     }
 }
 
@@ -918,6 +1102,7 @@ impl ClipOffer {
             seq,
             owner,
             items: Vec::new(),
+            origin: clip_origin::UNKNOWN,
         }
     }
 }
@@ -939,6 +1124,7 @@ impl FileMkdir {
         Self {
             req_id,
             dir: dir.into(),
+            op_id: None,
         }
     }
 }
@@ -950,6 +1136,7 @@ impl FileDelete {
             dir: dir.into(),
             name: name.into(),
             recycle: false,
+            op_id: None,
         }
     }
 }
@@ -966,6 +1153,7 @@ impl FileRename {
             dir: dir.into(),
             from: from.into(),
             to: to.into(),
+            op_id: None,
         }
     }
 }
@@ -1139,6 +1327,7 @@ mod tests {
                 item(clip_format::HTML),
                 item(clip_format::PNG),
             ],
+            origin: clip_origin::UNKNOWN,
         };
         assert_eq!(at_limit.total_bytes(), MAX_CLIP_TOTAL_BYTES);
         assert_eq!(at_limit.validate(), Ok(()));

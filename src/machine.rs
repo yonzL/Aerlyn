@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::clipboard::ClipBudget;
 use crate::control::{FileOffer, HostStats, PlanePriorities, Pong, PreviewSubscription, Resume};
+use crate::idempotency::{Admit, IdempotencyTable};
 use crate::message::ControlMessage;
 use crate::permission::{
     bits as permission, AuditEvent, AuditLog, PermissionSet, PermissionState, SessionRole,
@@ -107,8 +109,20 @@ pub struct SessionMachine {
     pub permissions: PermissionState,
     /// 权限变更与控制权转移的审计记录（有界）。
     pub audit: AuditLog,
-    /// Latest preview request per viewer, for the host application to accept/reject.
+    /// 最新预览请求 per viewer, for the host application to accept/reject.
     pub preview_subscriptions: BTreeMap<u64, PreviewSubscription>,
+    /// 客户端最新的显示模式请求 per display_key（2.2.0）。
+    pub display_modes: BTreeMap<u64, crate::control::DisplayMode>,
+    /// 主机回执的显示模式结果 per display_key（2.2.0）。
+    pub display_mode_results: BTreeMap<u64, crate::control::DisplayModeResult>,
+    /// 客户端已声明的键盘布局（2.2.0）。
+    pub keyboard_layout: Option<crate::control::KeyboardLayout>,
+    /// 已发出但尚未回执的显示模式请求，用于拒绝 `display_key` 不匹配的回执。
+    pending_display_mode: Option<crate::control::DisplayMode>,
+    /// 会话级剪贴板聚合预算（2.2.0）。
+    pub clip_budget: ClipBudget,
+    /// 侧效幂等表（2.2.0）。
+    pub idempotency: IdempotencyTable,
     /// 主机侧要求 ChannelHello 携带的会话 token；`None` 表示不校验。
     pub channel_token: Option<Vec<u8>>,
     /// Wall-clock issue time for `channel_token`.
@@ -148,6 +162,12 @@ impl SessionMachine {
             },
             audit: AuditLog::new(),
             preview_subscriptions: BTreeMap::new(),
+            display_modes: BTreeMap::new(),
+            display_mode_results: BTreeMap::new(),
+            keyboard_layout: None,
+            pending_display_mode: None,
+            clip_budget: ClipBudget::default(),
+            idempotency: IdempotencyTable::default(),
             channel_token: None,
             channel_token_issued_ms: 0,
             channel_token_used: BTreeSet::new(),
@@ -451,15 +471,18 @@ impl SessionMachine {
                 self.last_input_seq = Some(s.seq);
             }
             ControlMessage::FileOffer(o) => {
+                crate::path::validate_entry(&o.dir, &o.name).map_err(path_error)?;
                 self.insert_file(o)?;
             }
             ControlMessage::FileGet(g) => {
                 self.require_stream_capable(name)?;
+                crate::path::validate_entry(&g.dir, &g.name).map_err(path_error)?;
                 self.insert_task(g.task_id, 0)?;
             }
             ControlMessage::FileList(l) => {
                 self.require_stream_capable(name)?;
                 l.validate().map_err(MachineError::Protocol)?;
+                crate::path::validate_dir(&l.dir).map_err(path_error)?;
                 self.insert_task(l.task_id, 0)?;
             }
             ControlMessage::FileCancel(c) => {
@@ -500,6 +523,14 @@ impl SessionMachine {
                         });
                     }
                 }
+                // 预算按会话累计：新 seq 不释放旧条目（旧传输可能仍在途），
+                // 只由 `ClipDone` 或宿主超时释放。
+                if let Err(info) = self.clip_budget.open(o.seq, o.total_bytes()) {
+                    replies.push(ControlMessage::Error(
+                        crate::control::ErrorReply::from_info(0, &info),
+                    ));
+                    return Ok(replies);
+                }
                 self.clip_seq = Some(o.seq);
             }
             ControlMessage::ClipAccept(a) => {
@@ -517,25 +548,78 @@ impl SessionMachine {
                         got: d.seq,
                     });
                 }
+                self.clip_budget.close(d.seq);
                 self.clip_seq = None;
             }
             ControlMessage::AudioStart(_) => self.audio = true,
             ControlMessage::AudioStop(_) => self.audio = false,
-            ControlMessage::Screenshot(_) | ControlMessage::SendCad(_) => {
+            ControlMessage::Screenshot(_) => {
                 self.require_stream_capable(name)?;
                 if !self.role.can_read() {
                     return Err(MachineError::Protocol("role cannot capture"));
                 }
             }
+            ControlMessage::SendCad(cad) => {
+                self.require_stream_capable(name)?;
+                if !self.role.can_read() {
+                    return Err(MachineError::Protocol("role cannot capture"));
+                }
+                if let Some(op_id) = cad.op_id {
+                    match self.idempotency.admit(op_id, self.now_ms) {
+                        Admit::Fresh => {}
+                        Admit::Replay(reply) => replies.push(reply),
+                        Admit::Pending => replies.push(outcome_unknown(0)),
+                        Admit::Full => replies.push(busy(0)),
+                    }
+                }
+            }
             ControlMessage::Saved(_) => {
                 self.require_stream_capable(name)?;
             }
-            ControlMessage::FileMkdir(_)
-            | ControlMessage::FileDelete(_)
-            | ControlMessage::FileRename(_) => {
+            ControlMessage::FileMkdir(m) => {
                 self.require_stream_capable(name)?;
+                crate::path::validate_dir(&m.dir).map_err(path_error)?;
                 if !self.role.can_write() {
                     return Err(MachineError::Protocol("role cannot mutate files"));
+                }
+                if let Some(op_id) = m.op_id {
+                    match self.idempotency.admit(op_id, self.now_ms) {
+                        Admit::Fresh => {}
+                        Admit::Replay(reply) => return Ok(vec![reply]),
+                        Admit::Pending => return Ok(vec![outcome_unknown(m.req_id)]),
+                        Admit::Full => return Ok(vec![busy(m.req_id)]),
+                    }
+                }
+            }
+            ControlMessage::FileDelete(m) => {
+                self.require_stream_capable(name)?;
+                crate::path::validate_entry(&m.dir, &m.name).map_err(path_error)?;
+                if !self.role.can_write() {
+                    return Err(MachineError::Protocol("role cannot mutate files"));
+                }
+                if let Some(op_id) = m.op_id {
+                    match self.idempotency.admit(op_id, self.now_ms) {
+                        Admit::Fresh => {}
+                        Admit::Replay(reply) => return Ok(vec![reply]),
+                        Admit::Pending => return Ok(vec![outcome_unknown(m.req_id)]),
+                        Admit::Full => return Ok(vec![busy(m.req_id)]),
+                    }
+                }
+            }
+            ControlMessage::FileRename(m) => {
+                self.require_stream_capable(name)?;
+                crate::path::validate_entry(&m.dir, &m.from).map_err(path_error)?;
+                crate::path::validate_name(&m.to).map_err(path_error)?;
+                if !self.role.can_write() {
+                    return Err(MachineError::Protocol("role cannot mutate files"));
+                }
+                if let Some(op_id) = m.op_id {
+                    match self.idempotency.admit(op_id, self.now_ms) {
+                        Admit::Fresh => {}
+                        Admit::Replay(reply) => return Ok(vec![reply]),
+                        Admit::Pending => return Ok(vec![outcome_unknown(m.req_id)]),
+                        Admit::Full => return Ok(vec![busy(m.req_id)]),
+                    }
                 }
             }
             ControlMessage::SessionInfo(info) => {
@@ -585,6 +669,39 @@ impl SessionMachine {
                         revision: self.permissions.revision(),
                     });
                 }
+            }
+            ControlMessage::KeyboardLayout(layout) => {
+                self.require_stream_capable(name)?;
+                layout.validate().map_err(MachineError::Protocol)?;
+                self.keyboard_layout = Some(layout.clone());
+            }
+            ControlMessage::DisplayMode(mode) => {
+                self.require_stream_capable(name)?;
+                mode.validate().map_err(MachineError::Protocol)?;
+                if self.display_modes.len() >= 64
+                    && !self.display_modes.contains_key(&mode.display_key)
+                {
+                    return Err(MachineError::Protocol("too many display mode requests"));
+                }
+                self.display_modes.insert(mode.display_key, *mode);
+                self.pending_display_mode = Some(*mode);
+            }
+            ControlMessage::DisplayModeResult(result) => {
+                self.require_stream_capable(name)?;
+                result.validate().map_err(MachineError::Protocol)?;
+                if let Some(pending) = self.pending_display_mode {
+                    if pending.req_id == result.req_id && pending.display_key != result.display_key
+                    {
+                        return Err(MachineError::Protocol(
+                            "DisplayModeResult display_key mismatch",
+                        ));
+                    }
+                    if pending.req_id == result.req_id {
+                        self.pending_display_mode = None;
+                    }
+                }
+                self.display_mode_results
+                    .insert(result.display_key, *result);
             }
             ControlMessage::PrivacyState(state) => {
                 self.privacy.apply(state.clone());
@@ -796,7 +913,9 @@ pub fn direction_allowed(name: &str, side: Side) -> bool {
         }
         "VideoReady" | "CodecConfig" | "VideoAdjusted" | "DisplayList" | "DisplayChanged"
         | "InputState" | "InputStatus" | "HostStats" | "Saved" | "SessionInfo" | "SessionEnded"
-        | "ControlOwner" | "PrivacyState" | "PermissionChanged" => matches!(side, Client),
+        | "ControlOwner" | "PrivacyState" | "PermissionChanged" | "DisplayModeResult" => {
+            matches!(side, Client)
+        }
         "FileOffer" | "FileGet" | "FileList" | "FileCancel" | "PreviewSubscription" => {
             matches!(side, Host)
         }
@@ -804,10 +923,50 @@ pub fn direction_allowed(name: &str, side: Side) -> bool {
         "FileDone" | "FileError" => true,
         "ClipPull" | "AudioStart" | "AudioStop" => matches!(side, Host),
         "ClipOffer" | "ClipAccept" | "ClipDone" => true,
-        "Screenshot" | "SendCad" | "FileMkdir" | "FileDelete" | "FileRename" | "ShareRequest" => {
-            matches!(side, Host)
-        }
+        "Screenshot" | "SendCad" | "FileMkdir" | "FileDelete" | "FileRename" | "ShareRequest"
+        | "KeyboardLayout" | "DisplayMode" => matches!(side, Host),
         _ => false,
+    }
+}
+
+fn path_error(err: crate::path::PathError) -> MachineError {
+    match err {
+        crate::path::PathError::Empty => MachineError::Protocol("empty path"),
+        crate::path::PathError::Nul => MachineError::Protocol("path contains NUL"),
+        crate::path::PathError::ParentComponent => {
+            MachineError::Protocol("path escapes its directory")
+        }
+        crate::path::PathError::TooLong => MachineError::Protocol("path too long"),
+    }
+}
+
+fn outcome_unknown(req_id: u32) -> ControlMessage {
+    ControlMessage::Error(crate::control::ErrorReply::from_info(
+        req_id,
+        &crate::error::ErrorInfo::new(crate::error::ErrorCode::OutcomeUnknown),
+    ))
+}
+
+fn busy(req_id: u32) -> ControlMessage {
+    ControlMessage::Error(crate::control::ErrorReply::from_info(
+        req_id,
+        &crate::error::ErrorInfo::new(crate::error::ErrorCode::Busy),
+    ))
+}
+
+impl SessionMachine {
+    /// 宿主执行完一个带 `op_id` 的侧效动作后登记首次结果；
+    /// 之后同 `op_id` 的重放会直接拿到这条结果。
+    pub fn complete_op(&mut self, op_id: u32, reply: ControlMessage) {
+        let now = self.now_ms;
+        self.idempotency.complete(op_id, now, reply);
+    }
+}
+
+impl SessionMachine {
+    /// 客户端记下自己刚发出的显示模式请求，用于校验回执的 `display_key`。
+    pub fn note_display_mode_request(&mut self, mode: crate::control::DisplayMode) {
+        self.pending_display_mode = Some(mode);
     }
 }
 

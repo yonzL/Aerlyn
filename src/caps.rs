@@ -39,6 +39,17 @@ pub const FEATURE_FILE_CLIPBOARD: u64 = 1 << 48;
 /// 支持 `CURSOR_STATE` 语义光标。
 pub const FEATURE_SEMANTIC_CURSOR: u64 = 1 << 49;
 
+// 50–52 预留给 2.5 的传输硬门（`FEATURE_DATAGRAM` / `FEATURE_MTU1100` /
+// `FEATURE_SINGLE_STREAM`），见 protocol.md §5.1 的位分配纪律。
+/// 支持 IME 合成/提交/取消事件（2.2.0）。
+pub const FEATURE_IME_INPUT: u64 = 1 << 53;
+/// 支持笔输入事件（2.2.0）。
+pub const FEATURE_PEN_INPUT: u64 = 1 << 54;
+/// 支持 `KeyboardLayout` 声明（2.2.0）。
+pub const FEATURE_KEYBOARD_LAYOUT: u64 = 1 << 55;
+/// 支持 `ClipOffer.origin` 回环抑制（2.2.0）。
+pub const FEATURE_CLIP_ORIGIN: u64 = 1 << 56;
+
 /// 功能能力位的类型化视图。
 ///
 /// 功能位与 `version` 无关：新端只打开自己实现的功能位，旧端未识别的位
@@ -58,7 +69,11 @@ impl FeatureCaps {
             | FEATURE_BANDWIDTH
             | FEATURE_FILE_BROWSER
             | FEATURE_FILE_CLIPBOARD
-            | FEATURE_SEMANTIC_CURSOR,
+            | FEATURE_SEMANTIC_CURSOR
+            | FEATURE_IME_INPUT
+            | FEATURE_PEN_INPUT
+            | FEATURE_KEYBOARD_LAYOUT
+            | FEATURE_CLIP_ORIGIN,
     );
 
     pub const fn from_bits(bits: u64) -> Self {

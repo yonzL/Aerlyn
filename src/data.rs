@@ -5,6 +5,9 @@ use std::io;
 
 pub const MAX_INPUT_EVENTS: usize = 16;
 
+/// `Text` / IME 事件单条文本上限（字节）；超出部分必须由发送方切分。
+pub const MAX_INPUT_TEXT: usize = 255;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputEvent {
     Move {
@@ -43,6 +46,29 @@ pub enum InputEvent {
         x: u16,
         y: u16,
     },
+    /// IME 合成串更新（preedit）；2.2.0，需 `FEATURE_IME_INPUT`。
+    ImePreedit {
+        text: String,
+    },
+    /// IME 提交（commit）；2.2.0，需 `FEATURE_IME_INPUT`。
+    ImeCommit {
+        text: String,
+    },
+    /// IME 取消合成；2.2.0，需 `FEATURE_IME_INPUT`。
+    ImeCancel,
+    /// 笔输入；2.2.0，需 `FEATURE_PEN_INPUT`。`phase` 同触摸。
+    Pen {
+        id: u8,
+        phase: u8,
+        x: i32,
+        y: i32,
+        /// 0…65535 的归一化压感。
+        pressure: u16,
+        /// 倾斜角，单位 0.01 度，`-9000…9000`。
+        tilt_x: i16,
+        tilt_y: i16,
+        buttons: u8,
+    },
 }
 
 fn put_i32(out: &mut Vec<u8>, v: i32) {
@@ -51,6 +77,19 @@ fn put_i32(out: &mut Vec<u8>, v: i32) {
 
 fn put_u64(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_be_bytes());
+}
+
+/// 长度前缀 UTF-8，按字符边界截断到 `MAX_INPUT_TEXT`。
+///
+/// 1.x 的 `Text` 直接按字节切片，多字节字符被切断时会解出 `BadUtf8`；
+/// 2.2.0 起两种文本事件共用本函数。
+fn put_text(out: &mut Vec<u8>, text: &str) {
+    let mut len = text.len().min(MAX_INPUT_TEXT);
+    while len > 0 && !text.is_char_boundary(len) {
+        len -= 1;
+    }
+    out.push(len as u8);
+    out.extend_from_slice(&text.as_bytes()[..len]);
 }
 
 fn get_i32(buf: &[u8], off: usize) -> i32 {
@@ -75,6 +114,20 @@ fn get_u64(buf: &[u8], off: usize) -> u64 {
 }
 
 impl InputEvent {
+    /// 发送该事件所需的协商能力位；`None` 表示 1.x 就有的基础事件。
+    ///
+    /// 对端未声明对应位时不得发送：旧端的 `InputEvent::decode` 会因未知 kind
+    /// 整个批量报 `BadKind`，丢的是整批而不是单条。
+    pub fn required_feature(&self) -> Option<u64> {
+        match self {
+            Self::ImePreedit { .. } | Self::ImeCommit { .. } | Self::ImeCancel => {
+                Some(crate::caps::FEATURE_IME_INPUT)
+            }
+            Self::Pen { .. } => Some(crate::caps::FEATURE_PEN_INPUT),
+            _ => None,
+        }
+    }
+
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Self::Move { x, y } => {
@@ -121,8 +174,7 @@ impl InputEvent {
             Self::Text { text } => {
                 out.push(6);
                 out.push(0);
-                out.push(text.len().min(255) as u8);
-                out.extend_from_slice(&text.as_bytes()[..text.len().min(255)]);
+                put_text(out, text);
             }
             Self::Touch { id, phase, x, y } => {
                 out.push(7);
@@ -131,6 +183,41 @@ impl InputEvent {
                 out.push(*phase);
                 out.extend_from_slice(&x.to_be_bytes());
                 out.extend_from_slice(&y.to_be_bytes());
+            }
+            Self::ImePreedit { text } => {
+                out.push(8);
+                out.push(0);
+                put_text(out, text);
+            }
+            Self::ImeCommit { text } => {
+                out.push(9);
+                out.push(0);
+                put_text(out, text);
+            }
+            Self::ImeCancel => {
+                out.push(10);
+                out.push(0);
+            }
+            Self::Pen {
+                id,
+                phase,
+                x,
+                y,
+                pressure,
+                tilt_x,
+                tilt_y,
+                buttons,
+            } => {
+                out.push(11);
+                out.push(0);
+                out.push(*id);
+                out.push(*phase);
+                put_i32(out, *x);
+                put_i32(out, *y);
+                out.extend_from_slice(&pressure.to_be_bytes());
+                out.extend_from_slice(&tilt_x.to_be_bytes());
+                out.extend_from_slice(&tilt_y.to_be_bytes());
+                out.push(*buttons);
             }
         }
     }
@@ -147,7 +234,7 @@ impl InputEvent {
             3 => 9,
             4 => 16,
             5 => 12,
-            6 => {
+            6 | 8 | 9 => {
                 if *off >= buf.len() {
                     return Err(InputError::TooShort);
                 }
@@ -159,9 +246,15 @@ impl InputEvent {
                     .map_err(|_| InputError::BadUtf8)?
                     .to_owned();
                 *off += 1 + n;
-                return Ok(Self::Text { text });
+                return Ok(match kind {
+                    6 => Self::Text { text },
+                    8 => Self::ImePreedit { text },
+                    _ => Self::ImeCommit { text },
+                });
             }
             7 => 6,
+            10 => 0,
+            11 => 17,
             _ => return Err(InputError::BadKind),
         };
         if *off + need > buf.len() {
@@ -200,6 +293,17 @@ impl InputEvent {
                 phase: buf[*off + 1],
                 x: u16::from_be_bytes([buf[*off + 2], buf[*off + 3]]),
                 y: u16::from_be_bytes([buf[*off + 4], buf[*off + 5]]),
+            },
+            10 => Self::ImeCancel,
+            11 => Self::Pen {
+                id: buf[*off],
+                phase: buf[*off + 1],
+                x: get_i32(buf, *off + 2),
+                y: get_i32(buf, *off + 6),
+                pressure: u16::from_be_bytes([buf[*off + 10], buf[*off + 11]]),
+                tilt_x: i16::from_be_bytes([buf[*off + 12], buf[*off + 13]]),
+                tilt_y: i16::from_be_bytes([buf[*off + 14], buf[*off + 15]]),
+                buttons: buf[*off + 16],
             },
             _ => return Err(InputError::BadKind),
         };
@@ -581,6 +685,79 @@ impl From<InputError> for io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ime_and_pen_events_roundtrip() {
+        let batch = InputBatch {
+            seq: 11,
+            ts_us: 5,
+            monitor: 0,
+            events: vec![
+                InputEvent::ImePreedit {
+                    text: "にほん".into(),
+                },
+                InputEvent::ImeCommit {
+                    text: "日本".into(),
+                },
+                InputEvent::ImeCancel,
+                InputEvent::Pen {
+                    id: 2,
+                    phase: 1,
+                    x: -300,
+                    y: 400,
+                    pressure: 40_000,
+                    tilt_x: -1_500,
+                    tilt_y: 2_500,
+                    buttons: 0b10,
+                },
+            ],
+        };
+        let bytes = batch.encode().unwrap();
+        assert_eq!(InputBatch::decode(&bytes).unwrap(), batch);
+        assert_eq!(
+            InputEvent::ImeCommit {
+                text: String::new()
+            }
+            .required_feature(),
+            Some(crate::caps::FEATURE_IME_INPUT)
+        );
+        assert_eq!(
+            InputEvent::Pen {
+                id: 0,
+                phase: 0,
+                x: 0,
+                y: 0,
+                pressure: 0,
+                tilt_x: 0,
+                tilt_y: 0,
+                buttons: 0,
+            }
+            .required_feature(),
+            Some(crate::caps::FEATURE_PEN_INPUT)
+        );
+        assert_eq!(InputEvent::Move { x: 0, y: 0 }.required_feature(), None);
+    }
+
+    #[test]
+    fn long_text_is_truncated_on_a_char_boundary() {
+        // 85 个三字节字符 = 255 B；再多一个字符就会超限。
+        let text = "日".repeat(86);
+        let batch = InputBatch {
+            seq: 1,
+            ts_us: 0,
+            monitor: 0,
+            events: vec![InputEvent::Text { text }],
+        };
+        let bytes = batch.encode().unwrap();
+        let InputBatch { events, .. } = InputBatch::decode(&bytes).unwrap();
+        match &events[0] {
+            InputEvent::Text { text } => {
+                assert_eq!(text.len(), MAX_INPUT_TEXT);
+                assert!(text.chars().all(|c| c == '日'));
+            }
+            other => panic!("expected Text, got {other:?}"),
+        }
+    }
 
     #[test]
     fn input_batch_roundtrip() {

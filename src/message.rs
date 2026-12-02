@@ -11,12 +11,12 @@ use serde_json::{json, Value};
 use crate::codec::{Codec, CodecCap};
 use crate::control::{
     AudioStart, AudioStop, ChannelHello, ChannelWelcome, ClipAccept, ClipDone, ClipOffer, ClipPull,
-    ControlOwner, DisplayChanged, DisplayList, ErrorReply, FileAccept, FileCancel, FileDelete,
-    FileDone, FileErrorInfo, FileGet, FileList, FileListing, FileMeta, FileMkdir, FileOffer,
-    FileRename, HostStats, InputConfig, InputState, InputStatus, OkReply, PermissionChanged, Ping,
-    PlanePriorities, Pong, PreviewSubscription, PrivacyState, Rejected, RequestKeyframe, Resume,
-    ResumeResult, ResumeTicket, Saved, Screenshot, SendCad, SessionEnded, SessionInfo,
-    ShareRequest, VideoStop,
+    ControlOwner, DisplayChanged, DisplayList, DisplayMode, DisplayModeResult, ErrorReply,
+    FileAccept, FileCancel, FileDelete, FileDone, FileErrorInfo, FileGet, FileList, FileListing,
+    FileMeta, FileMkdir, FileOffer, FileRename, HostStats, InputConfig, InputState, InputStatus,
+    KeyboardLayout, OkReply, PermissionChanged, Ping, PlanePriorities, Pong, PreviewSubscription,
+    PrivacyState, Rejected, RequestKeyframe, Resume, ResumeResult, ResumeTicket, Saved, Screenshot,
+    SendCad, SessionEnded, SessionInfo, ShareRequest, VideoStop,
 };
 use crate::data::InputError;
 use crate::ext::Extension;
@@ -398,6 +398,9 @@ pub enum ControlMessage {
     PrivacyState(PrivacyState),
     PreviewSubscription(PreviewSubscription),
     PermissionChanged(PermissionChanged),
+    KeyboardLayout(KeyboardLayout),
+    DisplayMode(DisplayMode),
+    DisplayModeResult(DisplayModeResult),
     ShareRequest(ShareRequest),
     HostStats(HostStats),
     Ping(Ping),
@@ -426,6 +429,9 @@ control_dispatch! {
     CodecConfig => CodecConfig,
     ControlOwner => ControlOwner,
     PermissionChanged => PermissionChanged,
+    KeyboardLayout => KeyboardLayout,
+    DisplayMode => DisplayMode,
+    DisplayModeResult => DisplayModeResult,
     PrivacyState => PrivacyState,
     PreviewSubscription => PreviewSubscription,
     DecodeError => DecodeError,
@@ -780,6 +786,7 @@ mod tests {
                     size: 5,
                     sha256_prefix: vec![5; 8],
                 }],
+                origin: 0,
             }),
             ControlMessage::ClipAccept(ClipAccept {
                 seq: 8,
@@ -844,22 +851,28 @@ mod tests {
             ControlMessage::Saved(Saved {
                 path: "D:/shot.png".into(),
             }),
-            ControlMessage::SendCad(SendCad { display: 0 }),
+            ControlMessage::SendCad(SendCad {
+                display: 0,
+                op_id: None,
+            }),
             ControlMessage::FileMkdir(FileMkdir {
                 req_id: 11,
                 dir: "D:/recv".into(),
+                op_id: None,
             }),
             ControlMessage::FileDelete(FileDelete {
                 req_id: 12,
                 dir: "D:/recv".into(),
                 name: "a.bin".into(),
                 recycle: true,
+                op_id: None,
             }),
             ControlMessage::FileRename(FileRename {
                 req_id: 13,
                 dir: "D:/recv".into(),
                 from: "a.bin".into(),
                 to: "b.bin".into(),
+                op_id: None,
             }),
             ControlMessage::SessionInfo(SessionInfo {
                 session_id: 42,

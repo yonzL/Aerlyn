@@ -52,6 +52,8 @@ pub enum ErrorCode {
     PathInvalid = 33,
     ShaMismatch = 34,
     ResumeMetaMismatch = 35,
+    /// 侧效可能已生效（幂等窗口内结果未知）；不得自动重试（2.2.0）。
+    OutcomeUnknown = 36,
     CodecUnsupported = 50,
     VideoStalled = 51,
     // 52 保留：V4 新增编码器/解码器错误从 53 开始，避免重编号 V3 已发布码。
@@ -96,6 +98,7 @@ impl ErrorCode {
             Self::PathInvalid => "PathInvalid",
             Self::ShaMismatch => "ShaMismatch",
             Self::ResumeMetaMismatch => "ResumeMetaMismatch",
+            Self::OutcomeUnknown => "OutcomeUnknown",
             Self::CodecUnsupported => "CodecUnsupported",
             Self::VideoStalled => "VideoStalled",
             Self::EncoderInitFailed => "EncoderInitFailed",
@@ -133,6 +136,7 @@ impl ErrorCode {
             | Self::UnknownKey
             | Self::DiskFull
             | Self::ShaMismatch
+            | Self::OutcomeUnknown
             | Self::CodecUnsupported
             | Self::UipiBlocked
             | Self::ClipboardTooLarge
@@ -145,7 +149,7 @@ impl ErrorCode {
         Self::ALL.iter().copied().find(|c| c.code() == code)
     }
 
-    pub const ALL: [ErrorCode; 34] = [
+    pub const ALL: [ErrorCode; 35] = [
         ErrorCode::Unspecified,
         ErrorCode::UnsupportedVersion,
         ErrorCode::UnsupportedCapability,
@@ -169,6 +173,7 @@ impl ErrorCode {
         ErrorCode::PathInvalid,
         ErrorCode::ShaMismatch,
         ErrorCode::ResumeMetaMismatch,
+        ErrorCode::OutcomeUnknown,
         ErrorCode::CodecUnsupported,
         ErrorCode::VideoStalled,
         ErrorCode::EncoderInitFailed,
