@@ -304,26 +304,11 @@ pub fn server_handshake<C: MessageIo>(
             caps_ext: hello.caps_ext.clone(),
         }),
     )?;
-    // 2-RTT: Challenge 与 Welcome 同一服务端航班发出。客户端拿到 Welcome 后
-    // 立即发 Auth（可与首条业务消息同航班）；服务端先验 Auth 再读业务消息。
-    // Auth 失败时补发 Bye，客户端在业务首包前会看到该 Bye。
-    channel::write_control_msg(
-        conn,
-        &ControlMessage::Welcome(Welcome {
-            version,
-            caps,
-            session_id: cfg.session_id,
-            token: cfg.token.clone(),
-            host_fp: cfg.host_fp.clone(),
-            resume_ticket: cfg.resume_ticket,
-            extensions: if hello.extensions.is_empty() {
-                handshake_extension_items(version, caps)
-            } else {
-                hello.extensions.clone()
-            },
-        }),
-    )?;
-
+    // 3 RTT：先让客户端拿到 Challenge，再等 Auth 验签通过，**最后**才发 Welcome。
+    //
+    // 2.6.0 及以前把 Challenge 与 Welcome 同航班发出（乐观应答），代价是未认证
+    // 对端也能拿到 `token` 与 `resume_ticket`——而默认恢复路径（`server_resume`）
+    // 并不核销旧票，泄露的票在 TTL 内可重放。凭证只能在验签成功后离开主机。
     let auth = match channel::read_control_msg_limit(conn, channel::MAX_HANDSHAKE_CONTROL_LEN)? {
         ControlMessage::Auth(a) => a,
         _ => {
@@ -345,6 +330,22 @@ pub fn server_handshake<C: MessageIo>(
         let _ = send_bye(conn, 12, "signature invalid");
         return Err(HandshakeError::SignatureRejected);
     }
+    channel::write_control_msg(
+        conn,
+        &ControlMessage::Welcome(Welcome {
+            version,
+            caps,
+            session_id: cfg.session_id,
+            token: cfg.token.clone(),
+            host_fp: cfg.host_fp.clone(),
+            resume_ticket: cfg.resume_ticket,
+            extensions: if hello.extensions.is_empty() {
+                handshake_extension_items(version, caps)
+            } else {
+                hello.extensions.clone()
+            },
+        }),
+    )?;
     Ok(Session {
         version,
         caps,
@@ -813,14 +814,17 @@ mod tests {
             server_handshake(&mut conn, &server_cfg(), &RejectVerifier)
         });
         let mut conn = client_conn;
-        // 2-RTT: 客户端先拿到 optimistic Welcome，随后才看到服务端 Auth 失败的 Bye。
-        let _session = client_handshake(&mut conn, &client_cfg(), &FakeSigner).unwrap();
-        let bye: ControlMessage = channel::read_control_msg(&mut conn).unwrap();
-        assert!(matches!(bye, ControlMessage::Bye(Bye { code: 12, .. })));
+        // 验签失败时主机不得发出 Welcome：客户端直接拿到 `Bye{12}`，
+        // `token` 与 `resume_ticket` 不会落到未认证对端手里。
+        let err = client_handshake(&mut conn, &client_cfg(), &FakeSigner).unwrap_err();
+        assert!(matches!(err, HandshakeError::Rejected(_)), "got {err:?}");
         assert!(matches!(
             server.join().unwrap(),
             Err(HandshakeError::SignatureRejected)
         ));
+        // 连接上不应再有第二条消息（尤其是 Welcome）。
+        let next: std::io::Result<ControlMessage> = channel::read_control_msg(&mut conn);
+        assert!(next.is_err(), "验签失败后不得再发出任何控制消息");
     }
 
     #[test]

@@ -224,11 +224,40 @@ fn resume_without_permission_snapshot_is_rejected() {
     );
     assert!(!client.input_allowed());
 
-    // 带快照后才允许继续。
+    // 带可用快照 revision 时才允许继续；但快照本身到达前仍不得注入。
     let mut client = client_with(SessionRole::Controller);
     result.permission_revision = client.permissions.revision();
     assert_eq!(client.check_resume_permissions(&result), Ok(()));
-    assert!(client.input_allowed());
+    assert!(
+        !client.input_allowed(),
+        "门禁通过后仍需等主机重发快照，否则旧权限会继续生效"
+    );
+
+    // 主机重发**同一 revision** 的快照：必须能装上并解锁注入。
+    let revision = client.permissions.revision();
+    let snapshot = ControlMessage::PermissionChanged(aerlyn_wire::PermissionChanged::new(
+        revision,
+        0,
+        SessionRole::Controller.id(),
+        client.permissions.set().bits(),
+        client.permissions.set().bits(),
+    ));
+    client.handle(&snapshot).unwrap();
+    assert!(client.input_allowed(), "同一 revision 的快照必须能解除锁定");
+    assert_eq!(client.permissions.revision(), revision);
+
+    // 主机侧恢复后要发的快照就是这一条。
+    let mut host = SessionMachine::new(Side::Host, Role::Control);
+    host.change_permissions(
+        SessionRole::Controller,
+        SessionRole::Controller.default_permissions(),
+        0,
+    );
+    let Some(ControlMessage::PermissionChanged(pending)) = host.permission_snapshot() else {
+        panic!("host 必须能重发权限快照");
+    };
+    assert_eq!(pending.revision, host.permissions.revision());
+    assert_eq!(pending.before, pending.after);
 }
 
 #[test]

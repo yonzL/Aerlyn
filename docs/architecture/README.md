@@ -23,7 +23,7 @@ L0  wire types
 |---|---|---|
 | `transport.rs` | 传输 SPI | `MessageIo` |
 | `channel.rs` | ch0/分通道帧格式 | `read_control_msg`、`write_frame`、`read_incoming` |
-| `handshake.rs` | 2-RTT 握手、签名、恢复票 | `client_handshake`、`server_handshake`、`client_resume` |
+| `handshake.rs` | 3 RTT 握手（验签后才发 Welcome）、签名、恢复票 | `client_handshake`、`server_handshake`、`client_resume` |
 | `message.rs` / `control.rs` | control 消息注册与负载 | `ControlMessage`、`CONTROL_MESSAGE_TYPES` |
 | `machine.rs` | 会话状态机 | `SessionMachine::handle` |
 | `codec.rs` / `capabilities.rs` / `caps.rs` | 编码能力与选择 | `select_codec`、`CodecCap` |
@@ -58,7 +58,7 @@ peer bytes
 
 ## 相关页面
 
-- [协议规范 2.6.0](protocol.md)
+- [协议规范 2.6.1](protocol.md)
 - [分层与传输边界](layering.md)
 - [多 viewer 预算基准](multi-viewer-budget.md)
 - [自适应冗余率实验](fec-adaptive-redundancy.md)
@@ -67,3 +67,4 @@ peer bytes
 - [验收矩阵（历史快照）](acceptance-matrix.md)
 - [2.0 里程碑验收](2.0-acceptance.md)
 - [漂移审计（历史快照）](drift-audit.md)
+- [2.6.0 代码评审（历史快照）](code-review-2.6.0.md)

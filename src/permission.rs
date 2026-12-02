@@ -218,7 +218,14 @@ impl PermissionState {
         after: u16,
     ) -> Result<(), PermissionError> {
         let role = SessionRole::from_id(role).ok_or(PermissionError::UnknownRole(role))?;
-        if revision <= self.revision {
+        // 快照未到时允许「同一 revision」重发：恢复场景下主机只会重发它当前的
+        // revision，要求严格递增会让快照永远装不上（评审 4 的路径 A）。
+        let stale = if self.snapshot_seen {
+            revision <= self.revision
+        } else {
+            revision < self.revision
+        };
+        if stale {
             return Err(PermissionError::StaleRevision {
                 current: self.revision,
                 incoming: revision,
@@ -244,9 +251,12 @@ impl PermissionState {
         self.snapshot_seen = false;
     }
 
-    /// 恢复时对端没有携带权限 revision（或 revision 不大于本地），必须拒绝恢复。
+    /// 恢复时对端带来的权限 revision 是否可信：必须是主机当前（或更新）的 revision。
+    ///
+    /// 这里**不**要求本地已持有快照：恢复刚刚开始时本地已复位为「快照未知」，
+    /// 用 `snapshot_seen` 当判据会导致恢复永远失败。
     pub fn resume_snapshot_ok(&self, permission_revision: u64) -> bool {
-        self.snapshot_seen && permission_revision != 0 && permission_revision >= self.revision
+        permission_revision != 0 && permission_revision >= self.revision
     }
 }
 
@@ -584,13 +594,28 @@ mod tests {
     }
 
     #[test]
-    fn resume_requires_a_newer_snapshot() {
+    fn resume_snapshot_gate_ignores_the_local_snapshot_flag() {
         let mut state = PermissionState::owner();
         assert!(state.resume_snapshot_ok(1));
-        assert!(!state.resume_snapshot_ok(0));
+        assert!(!state.resume_snapshot_ok(0), "0 表示主机没带快照，必须拒绝");
+        // 复位后仍然接受「主机当前 revision」：否则恢复快照永远装不上。
         state.reset_for_resume();
-        assert!(!state.resume_snapshot_ok(1));
-        assert!(!state.allows(bits::INPUT));
+        assert!(state.resume_snapshot_ok(1));
+        assert!(!state.allows(bits::INPUT), "快照到达前不得注入");
+        // 同 revision 的快照在未见过快照时必须能装上。
+        state
+            .apply(1, 0, session_role::OWNER, 0, bits::ALL)
+            .unwrap();
+        assert!(state.snapshot_seen());
+        assert!(state.allows(bits::INPUT));
+        // 装上之后再走严格递增。
+        assert_eq!(
+            state.apply(1, 0, session_role::OWNER, bits::ALL, bits::ALL),
+            Err(PermissionError::StaleRevision {
+                current: 1,
+                incoming: 1
+            })
+        );
     }
 
     #[test]

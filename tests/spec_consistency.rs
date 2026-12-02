@@ -838,3 +838,48 @@ fn metrics_contract_stays_documented() {
         );
     }
 }
+
+/// 错误码的 `class` 也必须与 §13 表一致。
+///
+/// 2.6.0 的评审发现：§13 把 `Busy`/`Timeout`/`VideoStalled` 等 10 个码标成 `Fatal`，
+/// 而 `ErrorCode::class()` 判为 `Retryable`；旧测试只比 code+name，漏了类别。
+/// 现在两边的类别必须相等——谁先改就谁失败。
+#[test]
+fn protocol_spec_error_classes_match_code() {
+    let start = SPEC
+        .find("## 13. 错误码")
+        .expect("docs/architecture/protocol.md 缺少 §13 错误码");
+    let rest = &SPEC[start..];
+    let end = rest.find("\n## 14.").expect("§13 缺少 §14 边界");
+    let section = &rest[..end];
+
+    let name_of = |class: aerlyn_wire::ErrorClass| match class {
+        aerlyn_wire::ErrorClass::RetryableTransport => "RetryableTransport",
+        aerlyn_wire::ErrorClass::Retryable => "Retryable",
+        aerlyn_wire::ErrorClass::NeedsUser => "NeedsUser",
+        _ => "Fatal",
+    };
+
+    let mut documented = BTreeSet::new();
+    for line in section.lines() {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() < 5 {
+            continue;
+        }
+        let Ok(code) = cells[1].parse::<u16>() else {
+            continue;
+        };
+        if code == 52 {
+            continue;
+        }
+        documented.insert((code, cells[3].to_owned()));
+    }
+    let expected: BTreeSet<(u16, String)> = ErrorCode::ALL
+        .iter()
+        .map(|code| (code.code(), name_of(code.class()).to_owned()))
+        .collect();
+    assert_eq!(
+        documented, expected,
+        "protocol.md §13 的类别列与 ErrorCode::class() 漂移"
+    );
+}

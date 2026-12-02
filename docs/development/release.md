@@ -16,11 +16,12 @@
 | `2.3.0` | 历史 | 媒体策略与多 viewer：预算分配算术、预览默认值与稳定窗口、`RequestReference` 作废区间、丢包预测、内容自适应控制器、`VideoAdjusted` 码率确认；wire 仍 `400` |
 | `2.4.0` | 历史 | 媒体编码与恢复：`FRAME_TAIL` 帧尾自描述与条件式 §6.5、`FEC_RS` 码后端（`flags` bit2/bit8–15）；两个能力位默认关闭，未协商时与 1.2.3 逐字节等同 |
 | `2.5.0` | 历史 | 韧性与可观测：传输硬门能力位 50–52 与 TCP 降级规则、`Ping.nonce` 活性与入站限流、`ErrorInfo.stage`、宿主指标导出契约；wire 仍 `400` |
-| `2.6.0` | 当前（tag `v2.6.0`，2026-12-02） | 一致性与冻结：2.x 里程碑验收表、文档链接/模块文件自动检查、冻结检查清单；含 2.4.0 的自适应冗余率；wire 仍 `400` |
+| `2.6.0` | 历史（tag `v2.6.0`，2026-12-02） | 一致性与冻结：2.x 里程碑验收表、文档链接/模块文件自动检查、冻结检查清单；含 2.4.0 的自适应冗余率；wire 仍 `400` |
+| `2.6.1` | 当前（评审修复补丁） | 握手改 3 RTT（验签后才发 Welcome）、FEC 校验片上界与固定槽位系数、恢复期权限门禁、文件任务表与通道 token 硬化；wire 仍 `400`，`FEC_RS` 校验片字节变更 |
 | wire `400` | 当前 | 1.x 线格式；1.x 不协商 |
 
 逐版发布说明（面向集成方，也用做 GitHub Release 正文）见 [发布说明目录](release-notes/README.md)：
-最新为 [v2.6.0](release-notes/v2.6.0.md)。
+最新为 [v2.6.1](release-notes/v2.6.1.md)。
 
 ## 发布前检查
 
@@ -44,7 +45,7 @@ cargo doc --no-deps
 - standalone 仓库只保留当前需要的 tag；历史 0.x tag 不迁入。
 - 产品通过 Git tag 依赖：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.0" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.1" }
   ```
 - 发布后由宿主刷新 `Cargo.lock`。
 

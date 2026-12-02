@@ -82,3 +82,17 @@ cargo doc --no-deps --offline
 
 - [x] 维护者逐项勾选后已在 `docs/roadmap.md` 标记该版本为「已冻结」；
 - [x] 冻结后只接受 patch（文档修正或明确 bug），新能力进下一里程碑。
+
+## 补丁记录
+
+### v2.6.1（2026-12-02，评审修复补丁）
+
+冻结后按「明确 bug」例外放行的补丁，修 [`code-review-2.6.0.md`](../architecture/code-review-2.6.0.md) 的 P1 + P2。
+
+- [x] `cargo test --workspace --all-targets --all-features --offline` → 355 passed / 0 failed；
+- [x] `clippy -D warnings` / `fmt --check` / `cargo doc --no-deps` → 全绿；
+- [x] `consistency_audit` + `spec_consistency`（含新增的错误码类别断言）→ 全绿；
+- [x] wire 常量、消息 ID、字段号未变（`proto_version` 仍 `400`）；
+- [x] 已知行为变化逐条写进 [发布说明](../development/release-notes/v2.6.1.md)：3 RTT 握手、`ChannelHello` fail-closed、`FEC_RS` 校验片字节；
+- [x] 未修项（P3/P4）转入 [已知问题](../known-issues.md)；
+- [x] annotated tag `v2.6.1`，不移动 `v2.6.0`。

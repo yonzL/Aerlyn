@@ -6,7 +6,7 @@
 
 ```toml
 [dependencies]
-aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.0" }
+aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.6.1" }
 ```
 
 本 crate 不提供 socket、线程、编码器、文件系统或 UI。宿主必须提供 `MessageIo`，并按需实现外部 `Transport` 扩展。
@@ -85,7 +85,7 @@ let cfg = ServerConfig {
 let session = server_handshake(&mut io, &cfg, &verifier)?;
 ```
 
-- 2-RTT 流程：`Hello → Challenge → Auth → Welcome`。
+- 3 RTT 流程：`Hello → Challenge → Auth → Welcome`（`Welcome` 在验签通过后才发出，凭证不会落到未认证对端）。
 - `Signer` / `Verifier` 由宿主实现；本 crate 只定义 trait。
 - `Session` 保存版本、caps、session id、token、host fingerprint 与恢复票。
 - 恢复：`client_resume` / `server_resume`；票只允许在 TLS 后首消息使用。

@@ -106,7 +106,9 @@ pub use liveness::{
     InboundPingLimiter, LivenessMonitor, Probe, DEFAULT_LIVENESS_WINDOW_MS,
     DEFAULT_MAX_INBOUND_PINGS_PER_SEC, DEFAULT_MAX_MISSED,
 };
-pub use machine::{FileTask, MachineError, ResumeSnapshot, SessionMachine, Side, VideoSession};
+pub use machine::{
+    FileTask, MachineError, ResumeSnapshot, SessionMachine, Side, VideoSession, MAX_FILE_TASKS,
+};
 pub use media::{
     frame_flags, validate_extradata, ConfigError, FrameError, FrameHeader, MediaError, MediaHeader,
     Rect, FRAME_HEADER_LEN, MAX_RECTS, MEDIA_HEADER_LEN,

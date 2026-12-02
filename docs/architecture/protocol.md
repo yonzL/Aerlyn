@@ -1,17 +1,17 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.6.0（wire 400）
+title: Aerlyn Wire 协议规范 2.6.1（wire 400）
 status: active
-version: 2.6.0
+version: 2.6.1
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.6.0
+# Aerlyn Wire 协议规范 2.6.1
 
-Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.6.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
+Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.6.1 的完整线格式与状态机规范；2.6.1 是评审修复补丁（3 RTT 握手、FEC 校验片上界与恢复系数、恢复期权限门禁、文件/通道 token 硬化），wire 仍 `400`；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
 **只有本文的数值与布局是规范性的。** 常量名指向 `src/` 中的定义处，便于逐条核对。
 
@@ -168,7 +168,7 @@ TCP 不提供流隔离与 DATAGRAM，因此：
 
 预算策略与预览默认值不是 wire 常量，不进能力位；宿主可覆盖。
 
-## 3. 握手（2 RTT）
+## 3. 握手（3 RTT）
 
 ### 3.1 时序
 
@@ -178,18 +178,20 @@ Client                                  Host
   |         codec_caps,caps_ext,...} ----->|   RTT 1
   |<---- Challenge{nonce,host_fp,version, |
   |              caps,caps_ext} ----------|
-  |<---- Welcome{version,caps,session_id, |
-  |              token,host_fp,            |
-  |              resume_ticket} -----------|   （Challenge 与 Welcome 同一航班发出）
   |-- Auth{signature} ------------------->|   RTT 2
-  |<---- Ok / Error ----------------------|
+  |                              （主机验签）|
+  |<---- Welcome{version,caps,session_id, |
+  |              token,host_fp,            |   RTT 3
+  |              resume_ticket} -----------|
+  |-- Ok/首条业务消息 ------------------->|
 ```
 
 要点：
 
-1. `Challenge` 与 `Welcome` **连续发出**，不等待 `Auth`——Welcome 是乐观应答，`Auth` 验签失败时用 `Bye{code}` 撤销会话（`code = 12` SignatureInvalid）。
-2. 因此正常路径只需 2 RTT；失败路径在 RTT 2 之后由 `Bye` 终止。
-3. `Challenge.nonce` 是本次握手的一次性随机数；签名原文覆盖 `nonce`、双方 `version`、`caps` 与 `caps_ext`，防止降级与能力篡改。
+1. **验签成功后才发 `Welcome`**。`Welcome` 里的 `token` 与 `resume_ticket` 是凭证，不得在未认证阶段落到对端手里；2.6.0 及以前把 `Challenge`+`Welcome` 同航班发出（乐观应答），未认证对端能拿到可重放的恢复票，2.6.1 起已改为验签后发。
+2. 因此正常路径是 3 RTT。多出的一轮是凭证不泄露的代价；如需降回 2 RTT，必须同时给恢复票做单次核销（`TicketStore::redeem`）并重新评估风险。
+3. `Auth` 验签失败时主机直接回 `Bye{12}`，不产生会话；拿不到 `Welcome` 就没有任何凭证。
+4. `Challenge.nonce` 是本次握手的一次性随机数；签名原文覆盖 `nonce`、双方 `version`、`caps` 与 `caps_ext`，防止降级与能力篡改。
 
 ### 3.2 消息字段
 
@@ -282,7 +284,8 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 **权限快照（2.1.0）**：`ResumeResult.permission_revision` 是主机当前的权限 revision。
 
 - 主机必须在恢复成功后**重发**当前 `PermissionChanged`（或携带同一 revision 的快照），`permission_revision` 必须等于该 revision；
-- 客户端收到的 `permission_revision` 为 `0` 或不小于本地 revision 时才继续；否则以 `Bye{3}`（Unauthorized）拒绝恢复；
+- 客户端收到的 `permission_revision` 必须非 `0` 且不小于本地 revision，否则以 `Bye{3}`（Unauthorized）拒绝恢复；
+- 门禁通过后本地权限**仍复位为「快照未知」**，直到主机重发快照才能解锁；快照可以是**同一 revision**（`before == after`），主机用 `SessionMachine::permission_snapshot()` 取要重发的那条。
 - 客户端在收到快照前**不得**注入输入：`SessionMachine::input_allowed()` 在快照到达前为 `false`；
 - handshake 返回的 `Session` 结构有一个 `permission_revision` 字段，表示本端当前广告的 revision；主机变更权限时必须同步它，否则下一次恢复会带旧 revision。
 
@@ -867,10 +870,12 @@ VideoStop Welcome
 | `ClipPull` / `ClipAccept` | `CLIPBOARD_READ` |
 | `ClipOffer` | `CLIPBOARD_WRITE` |
 | `FileOffer` / `FileMkdir` / `FileDelete` / `FileRename` | `FILE_WRITE` |
+| `FileCancel` | `FILE_WRITE`（取消是变更性操作，2.6.1 起） |
 | `FileGet` / `FileList` | `FILE_READ` |
 | `AudioStart` | `AUDIO` |
 
 - **执行点复核**：已入队的侧效动作在下发前按当前 revision 重新判定，过期动作回 `Error{3}` 而不是静默丢弃；
+- **文件任务表有界**：单个会话同时跟踪的文件任务上限 `MAX_FILE_TASKS = 64`，超出回 `Error{8}`；`FileOffer` 的窗口参数（`block_size`/`credit`/摘要长度）在入口即校验，`FileAccept.resume_offset` 不得越过文件尾（2.6.1）；
 - **恢复**：`ResumeResult.permission_revision` 必须是主机当前 revision，否则客户端以 `Bye{3}` 拒绝恢复（见 §4.3）；
 - **审计**：权限变更与控制权转移（`ControlOwner`）都必须留痕，上限 64 条，超出丢最旧；
 - **限流身份**：同一凭证/来源连续失败进冷却时回 `Error{14 TooManyAttempts}`，必带 `retry_after_ms`；冷却期内新的失败请求**不得**延长冷却；限流表满时拒绝新 key，不驱逐活跃记录。
@@ -959,9 +964,9 @@ VideoStop Welcome
 | 2 | `UnsupportedCapability` | NeedsUser |
 | 3 | `Unauthorized` | NeedsUser |
 | 4 | `PolicyDenied` | NeedsUser |
-| 5 | `Busy` | Fatal |
+| 5 | `Busy` | Retryable |
 | 6 | `SessionGone` | RetryableTransport |
-| 7 | `Timeout` | Fatal |
+| 7 | `Timeout` | Retryable |
 | 8 | `ProtocolError` | Fatal |
 | 9 | `ShuttingDown` | RetryableTransport |
 | 10 | `UnknownKey` | NeedsUser |
@@ -973,22 +978,22 @@ VideoStop Welcome
 | 21 | `ResumeExpired` | RetryableTransport |
 | 30 | `FileTooLarge` | Fatal |
 | 31 | `DiskFull` | NeedsUser |
-| 32 | `FileLocked` | Fatal |
+| 32 | `FileLocked` | Retryable |
 | 33 | `PathInvalid` | Fatal |
 | 34 | `ShaMismatch` | NeedsUser |
-| 35 | `ResumeMetaMismatch` | Fatal |
+| 35 | `ResumeMetaMismatch` | Retryable |
 | 36 | `OutcomeUnknown` | NeedsUser |
 | 50 | `CodecUnsupported` | NeedsUser |
-| 51 | `VideoStalled` | Fatal |
+| 51 | `VideoStalled` | Retryable |
 | 52 | （保留，不得复用） | — |
-| 53 | `EncoderInitFailed` | Fatal |
-| 54 | `DecoderError` | Fatal |
+| 53 | `EncoderInitFailed` | Retryable |
+| 54 | `DecoderError` | Retryable |
 | 55 | `CodecFallback` | RetryableTransport |
-| 60 | `InjectFailed` | Fatal |
-| 61 | `NoDesktop` | Fatal |
+| 60 | `InjectFailed` | Retryable |
+| 61 | `NoDesktop` | Retryable |
 | 62 | `UipiBlocked` | NeedsUser |
 | 70 | `ClipboardTooLarge` | NeedsUser |
-| 71 | `ClipboardBusy` | Fatal |
+| 71 | `ClipboardBusy` | Retryable |
 | 80 | `AudioUnsupported` | NeedsUser |
 
 类别 id：`0 = RetryableTransport`（可原地重连/续传）、`1 = Retryable`、`2 = NeedsUser`（需要用户介入，如换版本、补权限）、`3 = Fatal`。
@@ -1068,7 +1073,7 @@ VideoStop Welcome
 实现声称符合本规范时，至少能逐条给出证据：
 
 1. 多流模式下 `recv_control` 只取 ch0，且在压力下不串道；
-2. 握手 2 RTT 成立，`Auth` 失败能在 `Bye{12}` 后收回会话；
+2. 握手 3 RTT 成立（验签后才发 `Welcome`），`Auth` 失败时客户端只拿到 `Bye{12}`、拿不到任何凭证；
 3. `FileOffer.credit` 被发送方采纳，自适应窗口在首条 ack 后不被覆盖；
 4. 位图续传在乱序、丢块、重连三种场景下都能续；
 5. DATAGRAM 丢 1 片能用 FEC 恢复、丢 2 片能整帧重发；

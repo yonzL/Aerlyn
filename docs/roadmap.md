@@ -17,11 +17,13 @@
 - 2.4.0：媒体编码与恢复：`FRAME_TAIL`（ch2 type=3）+ 条件式 §6.5；`FEC_RS` 码后端（`flags` bit2/bit8–15）+ 冗余率由 `NetReport.loss_ppm` 自适应（1…4 片、20% 开销预算、滞回 0.2% / 保持 1 s）；经设计评审批准，两个能力位默认关闭；wire 仍 `400`。
 - 2.5.0：韧性与可观测：传输硬门能力位 50–52 与 TCP 降级规则；`Ping.nonce` 活性判定与入站限流；`ErrorInfo.stage`；宿主指标导出契约；wire 仍 `400`。
 - 2.6.0：一致性与冻结：2.x 里程碑验收表（M1–M7）、文档链接与模块文件自动检查、冻结检查清单；wire 仍 `400`。
+- 2.6.1：评审修复补丁：握手改 3 RTT（验签后才发 Welcome）、FEC 校验片上界与固定槽位系数、恢复期权限门禁进主路径、文件任务表/入口校验、通道 token fail-closed；wire 仍 `400`。
 
 ## 冻结状态
 
 - `2.6.0` 是 2.x 的功能完成点：M1–M7 全绿，`cargo test` / `clippy` / `fmt` / `doc` 全绿，wire 仍 `400`。
-- **已冻结**：2026-12-02 按 [冻结检查清单](development/freeze-checklist.md) 签署并打 annotated tag `v2.6.0`；逐项结果记录在该页「签署记录」。
+- **2.6.0 已冻结**：2026-12-02 按 [冻结检查清单](development/freeze-checklist.md) 签署并打 annotated tag `v2.6.0`；逐项结果记录在该页「签署记录」。
+- **2.6.1 是冻结后的 bugfix 补丁**：修 [2.6.0 代码评审](architecture/code-review-2.6.0.md) 的 P1（4 条）与 P2（3 条），见 [发布说明](development/release-notes/v2.6.1.md)。评审剩下的 P3/P4 记在 [已知问题](known-issues.md)。
 - 冻结后只接受 patch（文档修正或明确 bug），新能力进下一里程碑。
 
 ## 维护中

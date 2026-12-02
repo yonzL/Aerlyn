@@ -131,6 +131,8 @@ pub struct SessionMachine {
     pub reference_invalidations: BTreeMap<u8, VecDeque<(u32, u32)>>,
     /// 入站 `Ping` 限流（2.5.0）。
     pub inbound_pings: crate::liveness::InboundPingLimiter,
+    /// 最近一次被拒绝的通道入学（2.6.1）；客户端可据此观测 `ChannelHello` 被拒。
+    pub last_rejected: Option<crate::control::Rejected>,
     /// 主机侧要求 ChannelHello 携带的会话 token；`None` 表示不校验。
     pub channel_token: Option<Vec<u8>>,
     /// Wall-clock issue time for `channel_token`.
@@ -180,6 +182,7 @@ impl SessionMachine {
             local_caps: 0,
             reference_invalidations: BTreeMap::new(),
             inbound_pings: crate::liveness::InboundPingLimiter::default(),
+            last_rejected: None,
             channel_token: None,
             channel_token_issued_ms: 0,
             channel_token_used: BTreeSet::new(),
@@ -215,7 +218,17 @@ impl SessionMachine {
     }
 
     pub fn channel_token_valid(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.channel_token_issued_ms) <= crate::timeouts::TOKEN_TTL_MS
+        // `now_ms == 0` 表示宿主没提供时钟：回退到真实时钟，而不是把
+        // `0.saturating_sub(...)` 当成「刚签发」（那样 TTL 永不生效）。
+        let now = if now_ms == 0 {
+            crate::timeouts::unix_ms()
+        } else {
+            now_ms
+        };
+        if self.channel_token.is_none() {
+            return false;
+        }
+        now.saturating_sub(self.channel_token_issued_ms) <= crate::timeouts::TOKEN_TTL_MS
     }
 
     /// Record a locally measured control RTT sample.
@@ -272,6 +285,10 @@ impl SessionMachine {
     ///
     /// 返回 `Err` 时调用方必须以 `Bye{3}` 终止恢复，不得降级成完整握手后继续
     /// 用旧权限注入。
+    /// 恢复后的权限门禁：对端必须带来不旧于本地的权限 revision，否则拒绝恢复。
+    ///
+    /// 无论成功与否都把本地权限复位为「快照未知」，因此**快照到达前注入一律被拒**；
+    /// 主机随后重发同一 revision 的 `PermissionChanged` 才会解锁（见 `apply`）。
     pub fn check_resume_permissions(
         &mut self,
         result: &crate::control::ResumeResult,
@@ -279,16 +296,32 @@ impl SessionMachine {
         if self.side != Side::Client {
             return Ok(());
         }
-        if self
+        let ok = self
             .permissions
-            .resume_snapshot_ok(result.permission_revision)
-        {
+            .resume_snapshot_ok(result.permission_revision);
+        self.permissions.reset_for_resume();
+        if ok {
             Ok(())
         } else {
-            // 快照缺失：本地权限回到未知，任何注入都会被拒绝。
-            self.permissions.reset_for_resume();
             Err(crate::permission::denied_info())
         }
+    }
+
+    /// 主机恢复后要重发的权限快照（同一 revision，`before == after`）。
+    pub fn permission_snapshot(&self) -> Option<ControlMessage> {
+        let set = self.permissions.set();
+        if set.is_empty() {
+            return None;
+        }
+        Some(ControlMessage::PermissionChanged(
+            crate::control::PermissionChanged::new(
+                self.permissions.revision(),
+                self.permissions.actor(),
+                self.permissions.role().id(),
+                set.bits(),
+                set.bits(),
+            ),
+        ))
     }
 
     pub fn base_rtt_ms(&self) -> Option<u32> {
@@ -373,6 +406,8 @@ impl SessionMachine {
         self.clip_seq = snapshot.clip_seq;
         self.audio = snapshot.audio;
         self.video = snapshot.video;
+        // 恢复后权限回到「快照未知」：主机重发前不得注入输入。
+        self.permissions.reset_for_resume();
         self.state = if self.video.is_some() {
             SessionState::Streaming
         } else {
@@ -490,6 +525,9 @@ impl SessionMachine {
             }
             ControlMessage::FileOffer(o) => {
                 crate::path::validate_entry(&o.dir, &o.name).map_err(path_error)?;
+                // 块大小/credit/摘要长度是窗口状态的前提，必须在入口完成校验。
+                crate::transfer::validate_file_offer(o)
+                    .map_err(|_| MachineError::Protocol("invalid FileOffer window parameters"))?;
                 self.insert_file(o)?;
             }
             ControlMessage::FileGet(g) => {
@@ -513,9 +551,21 @@ impl SessionMachine {
                 }));
             }
             ControlMessage::FileAccept(a) => {
-                self.file_mut(a.task_id)?.resume(a.resume_offset);
+                let task = self.file_mut(a.task_id)?;
+                // 续传起点不得越过文件尾，否则窗口状态会在恢复后变成非法。
+                if a.resume_offset > task.size {
+                    return Err(MachineError::Protocol(
+                        "FileAccept.resume_offset beyond file size",
+                    ));
+                }
+                task.resume(a.resume_offset);
             }
             ControlMessage::FileMeta(m) => {
+                if m.size > crate::transfer::MAX_FILE_BYTES {
+                    return Err(MachineError::Protocol(
+                        "FileMeta.size exceeds the file limit",
+                    ));
+                }
                 let task = self.file_mut(m.task_id)?;
                 task.size = m.size;
             }
@@ -766,16 +816,19 @@ impl SessionMachine {
                 }
             }
             ControlMessage::ChannelHello(h) => {
-                let token_ok = self
-                    .channel_token
-                    .as_ref()
-                    .is_none_or(|expected| expected == &h.token);
+                // 没绑定 token 时**拒绝**（以前是放行）：数据子通道必须凭会话 token 入学。
+                let token_ok = match self.channel_token.as_deref() {
+                    Some(expected) => ct_eq(expected, &h.token),
+                    None => false,
+                };
                 let token_live = self.channel_token_valid(self.now_ms);
                 if !token_ok || !token_live {
-                    replies.push(ControlMessage::Rejected(crate::control::Rejected {
+                    let rejected = crate::control::Rejected {
                         code: crate::error::ErrorCode::TokenInvalid.code(),
                         need: 0,
-                    }));
+                    };
+                    self.last_rejected = Some(rejected);
+                    replies.push(ControlMessage::Rejected(rejected));
                 } else if (1..=7).contains(&h.channel) {
                     // Re-sending ChannelHello on the same channel is idempotent:
                     // the prior ChannelWelcome may have been lost.
@@ -790,11 +843,28 @@ impl SessionMachine {
                     }));
                 }
             }
-            ControlMessage::ChannelWelcome(_) | ControlMessage::Rejected(_) => {}
+            ControlMessage::ChannelWelcome(_) => {}
+            ControlMessage::Rejected(r) => {
+                // 客户端也要能看到子通道被拒（以前是静默吞掉）。
+                self.last_rejected = Some(*r);
+            }
             ControlMessage::Resume(_) => {
                 return Err(MachineError::Protocol("Resume after Welcome"));
             }
-            ControlMessage::ResumeResult(_) => {}
+            ControlMessage::ResumeResult(r) => {
+                // 权限门禁在状态机主路径上执行，不依赖调用方额外调用。
+                if let Err(info) = self.check_resume_permissions(r) {
+                    if r.ok {
+                        let mut bye = crate::message::Bye {
+                            code: info.code,
+                            reason: String::new(),
+                        };
+                        bye.reason = "resume without a usable permission snapshot".into();
+                        replies.push(ControlMessage::Bye(bye));
+                        self.state = SessionState::Closing;
+                    }
+                }
+            }
             ControlMessage::Ping(p) => {
                 self.last_ping = Some(p.seq);
                 // 入站 Ping 速率超限：直接以 Bye{8} 结束，不继续被喂。
@@ -881,6 +951,10 @@ impl SessionMachine {
         if self.files.contains_key(&task_id) {
             return Err(MachineError::DuplicateTask(task_id));
         }
+        // 任务表必须有上限：对端可以用不同 task_id 让它随会话单调增长。
+        if self.files.len() >= MAX_FILE_TASKS {
+            return Err(MachineError::Protocol("too many concurrent file tasks"));
+        }
         self.files.insert(
             task_id,
             FileTask {
@@ -907,6 +981,11 @@ impl FileTask {
     }
 }
 
+/// 单个会话同时跟踪的文件任务上限。
+///
+/// 2.6.0 之前任务表无界：对端用不同 `task_id` 反复请求即可让内存随会话增长。
+pub const MAX_FILE_TASKS: usize = 64;
+
 /// 消息入口的权限表（仅 host 侧执行）。返回 `None` 表示该消息不需要额外权限。
 fn required_permission(msg: &ControlMessage) -> Option<u16> {
     match msg {
@@ -921,7 +1000,9 @@ fn required_permission(msg: &ControlMessage) -> Option<u16> {
         ControlMessage::FileGet(_) | ControlMessage::FileList(_) => Some(permission::FILE_READ),
         ControlMessage::FileMkdir(_)
         | ControlMessage::FileDelete(_)
-        | ControlMessage::FileRename(_) => Some(permission::FILE_WRITE),
+        | ControlMessage::FileRename(_)
+        // 取消是変更性操作：只读角色不得取消别人的任务。
+        | ControlMessage::FileCancel(_) => Some(permission::FILE_WRITE),
         ControlMessage::AudioStart(_) => Some(permission::AUDIO),
         _ => None,
     }
@@ -1061,6 +1142,17 @@ impl SessionMachine {
     }
 }
 
+/// 常量时间比较：避免用 `==` 泄漏 token 的前缀匹配长度。
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1475,6 +1567,23 @@ mod tests {
     #[test]
     fn channel_admission_and_session_events() {
         let mut h = host();
+        // 2.6.1 起没绑定 token 一律拒绝（以前是放行）。
+        let rejected = h
+            .handle(&ControlMessage::ChannelHello(
+                crate::control::ChannelHello {
+                    channel: 3,
+                    session_id: 42,
+                    token: vec![1; 32],
+                },
+            ))
+            .unwrap();
+        assert!(matches!(
+            rejected.as_slice(),
+            [ControlMessage::Rejected(r)] if r.code == crate::error::ErrorCode::TokenInvalid.code()
+        ));
+        assert_eq!(h.last_rejected.map(|r| r.code), Some(13));
+
+        h.set_channel_token(vec![1; 32]);
         let replies = h
             .handle(&ControlMessage::ChannelHello(
                 crate::control::ChannelHello {

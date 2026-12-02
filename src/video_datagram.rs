@@ -104,8 +104,20 @@ impl VideoDatagramHeader {
             if !(2..=64).contains(&group) {
                 return Err(VideoDatagramError::BadFecGroup(self.reserved));
             }
-            if u32::from(self.frag_index) >= u32::from(self.frag_count) / u32::from(group) {
+            // 尾组可以不足 `group` 片，组序号的合法范围是 `div_ceil`。
+            let groups = self.frag_count.div_ceil(group);
+            if self.frag_index >= groups {
                 return Err(VideoDatagramError::BadFecGroup(self.reserved));
+            }
+            let raw_index = ((self.flags >> VIDEO_DATAGRAM_PARITY_INDEX_SHIFT) & 0xff) as u8;
+            let valid = if self.is_rs_parity() {
+                usize::from(raw_index) < crate::fec::RS_PARITY_SLOTS
+            } else {
+                // 非 RS 校验片的高字节无定义，只接受 0。
+                raw_index == 0
+            };
+            if !valid {
+                return Err(VideoDatagramError::BadParityIndex(raw_index));
             }
         }
         Ok(())
@@ -286,19 +298,32 @@ impl PendingFrame {
     }
 
     fn recover_fec(&mut self) {
+        self.recover_fec_groups(None);
+    }
+
+    /// 只恢复指定组（`None` = 全部）。
+    ///
+    /// 以前每次插入都全量扫描 parity 表，未受信输入可以把 CPU 放大到拒绝服务；
+    /// 现在只处理被这次插入影响的那一组。
+    fn recover_fec_groups(&mut self, only: Option<u16>) {
         let group = usize::from(self.fec_group);
         if group == 0 {
             return;
         }
         loop {
             let mut recovered = false;
-            let groups: BTreeSet<u16> = self.parity.keys().map(|(g, _)| *g).collect();
+            let groups: BTreeSet<u16> = match only {
+                Some(g) => std::iter::once(g).collect(),
+                None => self.parity.keys().map(|(g, _)| *g).collect(),
+            };
             for group_index in groups {
                 let start = group_index as usize * group;
-                if start + group > self.parts.len() {
+                if start >= self.parts.len() {
                     continue;
                 }
-                let end = start + group;
+                // 尾组可以不足 `group` 片；旧代码要求 `start + group <= len`
+                // 会把尾组整组排除在恢复之外（与 §6.5 的承诺相反）。
+                let end = (start + group).min(self.parts.len());
                 let missing: Vec<usize> = (start..end)
                     .filter(|index| self.parts[*index].is_none())
                     .collect();
@@ -315,6 +340,19 @@ impl PendingFrame {
         }
     }
 
+    /// 本组校验片的合法长度。
+    ///
+    /// 校验片长度 = 组内分片的最大长度：除了「只剩尾片」的那一组，其余组里都存在
+    /// 满长数据片，所以长度恒为 `VIDEO_DATAGRAM_PAYLOAD`。
+    fn expected_shard_len(&self, start: usize, end: usize) -> usize {
+        let only_tail = end == self.parts.len() && end - start == 1;
+        if only_tail {
+            usize::from(self.tail_len.unwrap_or(VIDEO_DATAGRAM_PAYLOAD as u16))
+        } else {
+            VIDEO_DATAGRAM_PAYLOAD
+        }
+    }
+
     /// RS 优先：一组里只要有 RS 校验片就用纠擦除；否则退回 1.2.3 的 XOR 规则。
     fn recover_group(
         &mut self,
@@ -323,21 +361,24 @@ impl PendingFrame {
         end: usize,
         missing: &[usize],
     ) -> bool {
+        let expected_len = self.expected_shard_len(start, end);
+        // 只采信长度与预期一致的 RS 校验片：对端发来的短片/长片一律视为不可用，
+        // 绝不用补零把它「凑成」一次成功恢复（那会静默产出坏帧）。
         let rs_shards: Vec<(u8, Vec<u8>)> = self
             .parity
             .iter()
-            .filter(|((g, _), shard)| *g == group_index && shard.rs)
+            .filter(|((g, _), shard)| {
+                *g == group_index && shard.rs && shard.data.len() == expected_len
+            })
             .map(|((_, index), shard)| (*index, shard.data.clone()))
             .collect();
         if !rs_shards.is_empty() {
-            let width = rs_shards
-                .iter()
-                .map(|(i, _)| usize::from(*i) + 1)
-                .max()
-                .unwrap_or(0);
-            let mut parity: Vec<Option<Vec<u8>>> = vec![None; width];
+            // 槽位数固定为 `RS_PARITY_SLOTS`，系数不再随「收到了几片」变化。
+            let mut parity: Vec<Option<Vec<u8>>> = vec![None; crate::fec::RS_PARITY_SLOTS];
             for (index, data) in rs_shards {
-                parity[usize::from(index)] = Some(data);
+                if let Some(slot) = parity.get_mut(usize::from(index)) {
+                    *slot = Some(data);
+                }
             }
             let k = end - start;
             // 帧尾槽位只有在收到 `FRAME_TAIL` 时才允许还原（规范 §6.5）。
@@ -352,7 +393,14 @@ impl PendingFrame {
             }
             let mut slots: Vec<Option<Vec<u8>>> =
                 (start..end).map(|i| self.parts[i].clone()).collect();
-            let codec = match crate::fec::FecRs::new(k, parity.len()) {
+            // 参与运算的分片必须等长：先把已知的短尾片与校验片对齐到预期长度（补零），
+            // 但**只**在长度确实短于预期时补，不做无条件的 resize。
+            for slot in slots.iter_mut().flatten() {
+                if slot.len() < expected_len {
+                    slot.resize(expected_len, 0);
+                }
+            }
+            let codec = match crate::fec::FecRs::new(k, crate::fec::RS_PARITY_SLOTS) {
                 Ok(codec) => codec,
                 Err(_) => return false,
             };
@@ -380,9 +428,13 @@ impl PendingFrame {
         }
 
         // 1.2.3 兼容路径：单丢片 + XOR 校验片；末槽只在有 `FRAME_TAIL` 时可还原。
+        // 长度不符或带 RS 标记的校验片不得当 XOR 用（那会用错误数据“还原”出坏帧）。
         let Some(xor) = self.parity.get(&(group_index, 0)) else {
             return false;
         };
+        if xor.rs || xor.data.len() != expected_len {
+            return false;
+        }
         if missing.len() != 1 {
             return false;
         }
@@ -514,6 +566,10 @@ impl VideoDatagramReassembler {
                 }
                 Some(_) => return Err(VideoDatagramError::DuplicateConflict(header.frame_id)),
                 None => {
+                    // 未受信输入不得让 parity 表无上限增长（2.6.0 可到 ~1 GiB）。
+                    if slot.len() >= MAX_PARITY_SHARDS_PER_FRAME {
+                        return Err(VideoDatagramError::TooManyParityShards(header.frame_id));
+                    }
                     slot.insert(
                         key,
                         ParityShard {
@@ -524,6 +580,7 @@ impl VideoDatagramReassembler {
                 }
             }
         } else {
+            let payload_len = datagram.payload.len();
             let slot = &mut entry.parts[header.frag_index as usize];
             match slot {
                 Some(existing) if existing == &datagram.payload => return Ok(None),
@@ -533,8 +590,26 @@ impl VideoDatagramReassembler {
                     entry.received += 1;
                 }
             }
+            // `FRAME_TAIL` 声明了尾长时，末片长度必须与它一致（规范 §6.5.1）。
+            if header.frag_index == header.frag_count - 1 {
+                if let Some(tail) = entry.tail_len {
+                    if payload_len != usize::from(tail) {
+                        return Err(VideoDatagramError::FrameMismatch(header.frame_id));
+                    }
+                }
+            }
         }
-        entry.recover_fec();
+        // 只重算被这次插入影响的那一组：全量扫描会让未受信输入把 CPU 放大成 DoS。
+        // 校验片的 `frag_index` **就是**组序号，数据片才需要用组大小换算。
+        let group = usize::from(entry.fec_group);
+        let affected = if group == 0 {
+            None
+        } else if header.is_parity() {
+            Some(header.frag_index)
+        } else {
+            Some((u32::from(header.frag_index) / group as u32) as u16)
+        };
+        entry.recover_fec_groups(affected);
         if !entry.is_complete() {
             return Ok(None);
         }
@@ -583,6 +658,8 @@ pub enum VideoDatagramError {
     FecSingular,
     /// 2.4.0：`FRAME_TAIL.tail_len` 超出 1..=1080。
     BadTailLen(u16),
+    /// 单帧校验片数量超过 `MAX_PARITY_SHARDS_PER_FRAME`。
+    TooManyParityShards(u32),
 }
 
 impl fmt::Display for VideoDatagramError {
@@ -614,6 +691,12 @@ impl fmt::Display for VideoDatagramError {
             ),
             Self::FecSingular => write!(f, "FEC matrix is singular"),
             Self::BadTailLen(len) => write!(f, "FRAME_TAIL length {len} out of range"),
+            Self::TooManyParityShards(id) => {
+                write!(
+                    f,
+                    "video frame {id} exceeds the per-frame parity shard limit"
+                )
+            }
         }
     }
 }
@@ -1119,10 +1202,16 @@ fn fragment_video_fec_tail_protected(
     for group_index in 0..groups {
         let start = group_index * group;
         let end = (start + group).min(shards.len());
-        if end - start < group {
-            continue;
-        }
-        let mut parity = vec![0u8; VIDEO_DATAGRAM_PAYLOAD];
+        // 尾组可以不足 `group` 片：规范 §6.5.1 承诺「不足组按缺位 0 补齐」，
+        // 2.6.0 在这里 `continue` 把短尾组整个跳过了，与规范相反。
+        // 只含尾片的组按真实长度生成校验片，其余组按满长。
+        let only_tail = end == shards.len() && end - start == 1;
+        let width = if only_tail {
+            shards[start].payload.len()
+        } else {
+            VIDEO_DATAGRAM_PAYLOAD
+        };
+        let mut parity = vec![0u8; width];
         for member in &shards[start..end] {
             for (dst, src) in parity.iter_mut().zip(&member.payload) {
                 *dst ^= *src;
@@ -1365,5 +1454,215 @@ mod tail_and_rs_tests {
             ))
         );
         assert_eq!(reassembler.tail_len(1), None);
+    }
+}
+
+/// 单帧允许积压的校验片上限：64 组 × 4 槽位。
+///
+/// 2.6.0 没有这个上限，未受信对端可让单帧 parity 表长到 ~141 MB。
+pub const MAX_PARITY_SHARDS_PER_FRAME: usize = 64 * crate::fec::RS_PARITY_SLOTS;
+
+#[cfg(test)]
+mod review_fix_tests {
+    use super::*;
+
+    fn frame_payload(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i % 251) as u8).collect()
+    }
+
+    /// 评审 3：丢掉序号更高的校验片后，仍必须用正确系数还原（不能静默坏帧）。
+    #[test]
+    fn losing_a_higher_indexed_parity_shard_still_recovers_correctly() {
+        let codec = crate::fec::FecRs::new(8, 2).unwrap();
+        let shards: Vec<Vec<u8>> = (0..8).map(|i| vec![i as u8 + 1; 32]).collect();
+        let parity = codec.encode(&shards).unwrap();
+        // 只收到 index=0，index=1 丢了；缺一个数据片。
+        let decoder = crate::fec::FecRs::new(8, crate::fec::RS_PARITY_SLOTS).unwrap();
+        let mut received: Vec<Option<Vec<u8>>> = shards.iter().cloned().map(Some).collect();
+        received[2] = None;
+        let mut parity_view: Vec<Option<Vec<u8>>> = vec![None; crate::fec::RS_PARITY_SLOTS];
+        parity_view[0] = Some(parity[0].clone());
+        assert_eq!(decoder.decode(&mut received, &parity_view), Ok(1));
+        assert_eq!(
+            received[2].as_ref().unwrap(),
+            &shards[2],
+            "必须还原出原字节，而不是 Ok 的坏帧"
+        );
+    }
+
+    /// 评审 2：parity_index 不得超出槽位数；非 RS 校验片的高字节必须是 0。
+    #[test]
+    fn parity_index_from_the_wire_is_bounded() {
+        let mut header = VideoDatagramHeader {
+            frame_id: 1,
+            frag_index: 0,
+            frag_count: 64,
+            flags: VIDEO_DATAGRAM_PARITY | VIDEO_DATAGRAM_RS_PARITY,
+            codec: 0,
+            reserved: 16,
+            pts_us: 0,
+        };
+        header.flags |= 5u16 << VIDEO_DATAGRAM_PARITY_INDEX_SHIFT;
+        assert_eq!(
+            header.encode().len(),
+            VIDEO_DATAGRAM_HEADER,
+            "编码不做校验，解码/解析才判"
+        );
+        assert_eq!(
+            VideoDatagramHeader::decode(&header.encode()),
+            Err(VideoDatagramError::BadParityIndex(5))
+        );
+        // 非 RS 校验片不允许携带高字节。
+        let xor_with_index = VideoDatagramHeader {
+            flags: VIDEO_DATAGRAM_PARITY | (3u16 << VIDEO_DATAGRAM_PARITY_INDEX_SHIFT),
+            ..header
+        };
+        assert_eq!(
+            VideoDatagramHeader::decode(&xor_with_index.encode()),
+            Err(VideoDatagramError::BadParityIndex(3))
+        );
+    }
+
+    /// 评审 2：单帧校验片数量必须有上限，否则未受信对端能撑爆内存。
+    #[test]
+    fn per_frame_parity_shards_are_capped() {
+        let mut reassembler = VideoDatagramReassembler::new();
+        let mut pushed = 0usize;
+        let mut hit_cap = false;
+        'outer: for group in 0..512u16 {
+            for index in 0..crate::fec::RS_PARITY_SLOTS as u16 {
+                let datagram = VideoDatagram {
+                    header: VideoDatagramHeader {
+                        frame_id: 1,
+                        frag_index: group,
+                        frag_count: 1024,
+                        flags: VIDEO_DATAGRAM_PARITY
+                            | VIDEO_DATAGRAM_RS_PARITY
+                            | (index << VIDEO_DATAGRAM_PARITY_INDEX_SHIFT),
+                        codec: 0,
+                        reserved: 2,
+                        pts_us: 0,
+                    },
+                    payload: vec![0u8; VIDEO_DATAGRAM_PAYLOAD],
+                };
+                match reassembler.push(datagram) {
+                    Ok(_) => pushed += 1,
+                    Err(VideoDatagramError::TooManyParityShards(_)) => {
+                        hit_cap = true;
+                        break 'outer;
+                    }
+                    Err(e) => panic!("意外错误 {e:?}"),
+                }
+            }
+        }
+        assert!(
+            hit_cap,
+            "超过 {MAX_PARITY_SHARDS_PER_FRAME} 片必须报错而不是继续吃内存"
+        );
+        assert_eq!(pushed, MAX_PARITY_SHARDS_PER_FRAME);
+    }
+
+    /// 评审 10：短尾组（`frag_count % G != 0`）现在能生成也能恢复。
+    #[test]
+    fn short_tail_group_is_protected_and_recovered() {
+        // 17 片：16 满 + 1 短；G=16 → 第二组只有 1 片。
+        let payload = frame_payload(VIDEO_DATAGRAM_PAYLOAD * 16 + 500);
+        let tail_len = (payload.len() - VIDEO_DATAGRAM_PAYLOAD * 16) as u16;
+        for policy in [
+            FecPolicy {
+                group: 16,
+                parity: 1,
+                rs: false,
+                protect_tail: true,
+            },
+            FecPolicy {
+                group: 16,
+                parity: 2,
+                rs: true,
+                protect_tail: true,
+            },
+        ] {
+            let datagrams =
+                fragment_video_fec_policy(7, 0, true, Codec::H264, &payload, policy).unwrap();
+            let tail_parity: Vec<_> = datagrams
+                .iter()
+                .filter(|d| d.header.is_parity() && d.header.frag_index == 1)
+                .collect();
+            assert_eq!(
+                tail_parity.len(),
+                usize::from(policy.parity),
+                "尾组必须生成校验片"
+            );
+
+            let mut reassembler = VideoDatagramReassembler::new();
+            reassembler.set_tail(7, tail_len).unwrap();
+            let mut completed = None;
+            for datagram in &datagrams {
+                // 丢掉尾片本身，只能靠尾组校验片还原。
+                if !datagram.header.is_parity() && datagram.header.frag_index == 16 {
+                    continue;
+                }
+                if let Some(frame) = reassembler.push(datagram.clone()).unwrap() {
+                    completed = Some(frame);
+                }
+            }
+            let frame = completed.expect("尾组保护后应能还原短尾片");
+            assert_eq!(
+                frame.payload, payload,
+                "rs={} 时帧内容必须逐字节一致",
+                policy.rs
+            );
+        }
+    }
+
+    /// 评审 10：`tail_len` 与实际末片长度不一致时必须丢弃整帧。
+    #[test]
+    fn tail_len_must_match_the_actual_last_fragment() {
+        let payload = frame_payload(VIDEO_DATAGRAM_PAYLOAD * 3 + 10);
+        let datagrams = fragment_video(9, 0, true, Codec::H264, &payload).unwrap();
+        let mut reassembler = VideoDatagramReassembler::new();
+        // 声明一个错误的尾长（比真实末片长 1 字节）。
+        reassembler.set_tail(9, 11).unwrap();
+        let mut last_err = None;
+        for datagram in datagrams {
+            if let Err(e) = reassembler.push(datagram) {
+                last_err = Some(e);
+                break;
+            }
+        }
+        assert_eq!(
+            last_err,
+            Some(VideoDatagramError::FrameMismatch(9)),
+            "尾长与末片不一致必须报错，不能按错误的长度拼接"
+        );
+    }
+
+    /// 校验片长度不对时视为不可用，不得补零后「成功恢复」。
+    #[test]
+    fn truncated_parity_shard_is_not_used_for_recovery() {
+        let payload = frame_payload(VIDEO_DATAGRAM_PAYLOAD * 4);
+        let policy = FecPolicy {
+            group: 4,
+            parity: 1,
+            rs: true,
+            protect_tail: false,
+        };
+        let datagrams =
+            fragment_video_fec_policy(11, 0, true, Codec::H264, &payload, policy).unwrap();
+        let mut reassembler = VideoDatagramReassembler::new();
+        for datagram in datagrams {
+            if datagram.header.is_parity() {
+                // 发一个 10 字节的短校验片：必须被忽略。
+                let mut bad = datagram.clone();
+                bad.payload = vec![0u8; 10];
+                assert!(reassembler.push(bad).unwrap().is_none());
+                continue;
+            }
+            if datagram.header.frag_index == 2 {
+                continue; // 丢一片数据
+            }
+            assert!(reassembler.push(datagram).unwrap().is_none());
+        }
+        assert_eq!(reassembler.pending_frames(), 1, "不得用短校验片拼出帧");
     }
 }

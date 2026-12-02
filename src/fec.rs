@@ -76,10 +76,17 @@ pub fn gf_inv(a: u8) -> u8 {
     result
 }
 
-/// Cauchy 系数 `1 / (x_i ⊕ y_j)`，`x_i = i`、`y_j = m + j`；两组必然不相交。
-fn cauchy(i: usize, j: usize, m: usize) -> u8 {
+/// 校验片**槽位数**：Cauchy 的 `y_j = SLOTS + j` 恒用这个常量，
+/// 与「本次实际发了几片」无关。
+///
+/// 这样第 `i` 片校验片的系数只取决于 `(i, j)`：丢掉序号更高的校验片后，
+/// 接收端仍能用正确系数还原（2.6.0 用「最大序号 + 1」反推 m，丢片时会
+/// 用错系数并**静默产出坏帧**）。
+pub const RS_PARITY_SLOTS: usize = MAX_RS_PARITY;
+
+fn cauchy(i: usize, j: usize) -> u8 {
     let x = i as u8;
-    let y = (m + j) as u8;
+    let y = (RS_PARITY_SLOTS + j) as u8;
     gf_inv(x ^ y)
 }
 
@@ -95,7 +102,9 @@ impl FecRs {
         if data == 0 || data > MAX_RS_DATA || parity == 0 || parity > MAX_RS_PARITY {
             return Err(FecError::BadParams { data, parity });
         }
-        if data + parity > 255 {
+        // 列数由槽位数决定：`y_j = RS_PARITY_SLOTS + j` 的上界是槽位 + data - 1，
+        // 它必须与 `x_i = i`（0..槽位-1）不相交，且都落在 u8 里。
+        if data + RS_PARITY_SLOTS > 255 {
             return Err(FecError::BadParams { data, parity });
         }
         Ok(Self { data, parity })
@@ -125,7 +134,7 @@ impl FecRs {
         for i in 0..self.parity {
             let mut parity = vec![0u8; len];
             for (j, shard) in shards.iter().enumerate() {
-                let c = cauchy(i, j, self.parity);
+                let c = cauchy(i, j);
                 if c == 0 {
                     continue;
                 }
@@ -187,7 +196,7 @@ impl FecRs {
         if missing.len() == 1 {
             let target = missing[0];
             let row = rows[0];
-            let c = cauchy(row, target, self.parity);
+            let c = cauchy(row, target);
             if c == 0 {
                 return Err(FecError::Singular);
             }
@@ -199,7 +208,7 @@ impl FecRs {
                 let Some(shard) = shard else {
                     continue;
                 };
-                let coeff = cauchy(row, j, self.parity);
+                let coeff = cauchy(row, j);
                 for (dst, src) in value.iter_mut().zip(shard) {
                     *dst ^= gf_mul(coeff, *src);
                 }
@@ -218,12 +227,7 @@ impl FecRs {
         let mut matrix: Vec<Vec<u8>> = Vec::with_capacity(r);
         let mut rhs: Vec<Vec<u8>> = Vec::with_capacity(r);
         for &row in rows {
-            matrix.push(
-                missing
-                    .iter()
-                    .map(|&j| cauchy(row, j, self.parity))
-                    .collect(),
-            );
+            matrix.push(missing.iter().map(|&j| cauchy(row, j)).collect());
             let mut value = parity[row].clone().ok_or(FecError::MissingParity)?;
             value.resize(len, 0);
             for (j, shard) in shards.iter().enumerate() {
@@ -233,7 +237,7 @@ impl FecRs {
                 let Some(shard) = shard else {
                     continue;
                 };
-                let coeff = cauchy(row, j, self.parity);
+                let coeff = cauchy(row, j);
                 for (dst, src) in value.iter_mut().zip(shard) {
                     *dst ^= gf_mul(coeff, *src);
                 }
