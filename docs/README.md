@@ -34,6 +34,7 @@ Aerlyn Wire 是面向远程桌面与设备运维场景的直连二进制会话�
 - [协议规范 2.6.0](architecture/protocol.md)
 - [分层与传输边界](architecture/layering.md)
 - [多 viewer 预算基准](architecture/multi-viewer-budget.md)
+- [自适应冗余率实验](architecture/fec-adaptive-redundancy.md)
 - [需求规格（从代码反推）](architecture/requirements.md)
 - [实现状态（历史快照）](architecture/implementation-status.md)
 - [验收矩阵（历史快照）](architecture/acceptance-matrix.md)

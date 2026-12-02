@@ -14,7 +14,7 @@
 - 2.1.0：会话权限：`SessionRole`/`PermissionSet`/`PermissionChanged`；host 入口强制 + 执行点复核；恢复后权限快照；控制权转移审计；错误码 14 `TooManyAttempts`；wire 仍 `400`。
 - 2.2.0：输入/显示/剪贴板：IME 与笔事件 kind 8–11 + 合并规则；`KeyboardLayout`；`DisplayMode`/`DisplayModeResult`；`ClipOffer.origin` 与会话级剪贴板预算；`op_id` 幂等与错误码 36；路径边界；wire 仍 `400`。
 - 2.3.0：媒体策略与多 viewer：预算分配算术与预览默认值；`RequestReference` 作废区间；丢包预测；内容自适应控制器；`VideoAdjusted` 码率确认；wire 仍 `400`。
-- 2.4.0：媒体编码与恢复：`FRAME_TAIL`（ch2 type=3）+ 条件式 §6.5；`FEC_RS` 码后端（`flags` bit2/bit8–15）；经设计评审批准，两个能力位默认关闭；wire 仍 `400`。
+- 2.4.0：媒体编码与恢复：`FRAME_TAIL`（ch2 type=3）+ 条件式 §6.5；`FEC_RS` 码后端（`flags` bit2/bit8–15）+ 冗余率由 `NetReport.loss_ppm` 自适应（1…4 片、20% 开销预算、滞回 0.2% / 保持 1 s）；经设计评审批准，两个能力位默认关闭；wire 仍 `400`。
 - 2.5.0：韧性与可观测：传输硬门能力位 50–52 与 TCP 降级规则；`Ping.nonce` 活性判定与入站限流；`ErrorInfo.stage`；宿主指标导出契约；wire 仍 `400`。
 - 2.6.0：一致性与冻结：2.x 里程碑验收表（M1–M7）、文档链接与模块文件自动检查、冻结检查清单；wire 仍 `400`。
 

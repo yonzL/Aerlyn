@@ -243,3 +243,10 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 |---|---|---|---|
 | AW-REQ-091 | 文档相对链接必须可解析、`lib.rs` 声明的模块必须有实现文件、需求 ID 唯一。 | `tests/consistency_audit.rs` | `every_relative_markdown_link_resolves`、`every_declared_module_has_a_source_file`、`requirement_ids_are_unique_and_numbered` |
 | AW-REQ-092 | 2.x 里程碑表 M1–M7 必须齐全且全绿，汇总计数与矩阵一致；冻结清单必须覆盖门禁/对齐/零漂移/文档/能力位/tag 六类检查。 | `docs/architecture/2.0-acceptance.md`、`docs/development/freeze-checklist.md` | `milestone_matrix_is_complete_and_green`、`freeze_checklist_exists_and_covers_the_release_steps` |
+
+### 3.14 自适应冗余率（2.4.0 / A9）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-093 | 每组 RS 校验片数 `m` 由 `NetReport.loss_ppm` 算出：期望丢片 × 安全系数向上取整，夹在 1…4，再按 `m/G ≤ overhead_ppm` 封顶；带滞回与保持窗口，不得随丢包抖动逐帧切换。 | `src/redundancy.rs::parity_for`、`RedundancyController::observe` | `src/redundancy.rs` 6 个单测、`tests/redundancy_experiment.rs` |
+| AW-REQ-094 | 自适应冗余必须有可复现的恢复率/开销曲线：每个丢包档位恢复率不低于固定 1 片，高丢包档位有实质收益且开销不超预算。 | `tests/redundancy_experiment.rs`、`docs/architecture/fec-adaptive-redundancy.md` | `adaptive_redundancy_beats_fixed_one_shard_within_budget` |
