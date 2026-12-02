@@ -202,7 +202,9 @@ impl MediaHeader {
         }
         let rect_count = u16::from_be_bytes([buf[32], buf[33]]) as usize;
         let expected = MEDIA_HEADER_LEN + 8 * rect_count;
-        if expected > hdr_len {
+        // 规范 §6.1 是等式：`hdr_len == 36 + 8*rect_count`。允许更长的头会把
+        // 多出来的字节变成「无人认领的头部」或 payload 前缀（评审 A6）。
+        if expected != hdr_len {
             return Err(MediaError::BadRectCount);
         }
         let mut rects = Vec::with_capacity(rect_count);
@@ -416,14 +418,20 @@ mod tests {
     }
 
     #[test]
-    fn extra_header_bytes_are_ignored() {
+    fn extra_header_bytes_are_rejected() {
+        // 规范 §6.1 是等式（`hdr_len == 36 + 8*rect_count`）：不能有「多余头字节」。
+        // 旧实现在这里 `unwrap()` 通过，等于把多出来的 4 B 静默当成头（评审 A6）。
         let h = sample();
         let bytes = h.encode().unwrap();
         let mut extended = bytes.clone();
         extended.splice(MEDIA_HEADER_LEN + 16..MEDIA_HEADER_LEN + 16, [0u8; 4]);
         extended[3] = (MEDIA_HEADER_LEN + 16 + 4) as u8;
-        let back = MediaHeader::decode_any(&extended).unwrap();
-        assert_eq!(back, h);
+        assert_eq!(
+            MediaHeader::decode_any(&extended),
+            Err(MediaError::BadRectCount)
+        );
+        // 原样编码仍能解回来。
+        assert_eq!(MediaHeader::decode_any(&bytes).unwrap(), h);
     }
 
     #[test]

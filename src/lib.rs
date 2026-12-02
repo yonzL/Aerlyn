@@ -156,10 +156,10 @@ pub use transport::MessageIo;
 pub use video_datagram::{
     fragment_video as fragment_video_datagram, fragment_video_fec as fragment_video_fec_datagram,
     fragment_video_fec_policy, FecPolicy, VideoDatagram, VideoDatagramError, VideoDatagramFrame,
-    VideoDatagramHeader, VideoDatagramReassembler, MAX_PENDING_DATAGRAM_FRAMES,
-    MAX_RS_PARITY_PER_GROUP, MAX_VIDEO_FRAGMENTS, VIDEO_DATAGRAM_HEADER, VIDEO_DATAGRAM_KEY,
-    VIDEO_DATAGRAM_MTU, VIDEO_DATAGRAM_PARITY_INDEX_SHIFT, VIDEO_DATAGRAM_PAYLOAD,
-    VIDEO_DATAGRAM_RS_PARITY,
+    VideoDatagramHeader, VideoDatagramReassembler, MAX_PARITY_SHARDS_PER_FRAME,
+    MAX_PENDING_DATAGRAM_FRAMES, MAX_RS_PARITY_PER_GROUP, MAX_VIDEO_FRAGMENTS,
+    VIDEO_DATAGRAM_HEADER, VIDEO_DATAGRAM_KEY, VIDEO_DATAGRAM_MTU,
+    VIDEO_DATAGRAM_PARITY_INDEX_SHIFT, VIDEO_DATAGRAM_PAYLOAD, VIDEO_DATAGRAM_RS_PARITY,
 };
 pub use viewer::{
     allocate as allocate_viewer_budget, preview_size, BudgetAllocation, BudgetPolicy,

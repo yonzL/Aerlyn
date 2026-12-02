@@ -247,8 +247,19 @@ impl PermissionState {
     }
 
     /// 恢复会话后，宿主必须重发权限快照；重发前的状态复位为「未知」。
+    ///
+    /// 只清 `snapshot_seen`、保留 `revision`：这样 `resume_snapshot_ok` 的
+    /// 「不旧于本地」仍然有牙，同 revision 的快照也能装上。
     pub fn reset_for_resume(&mut self) {
         self.snapshot_seen = false;
+    }
+
+    /// 新会话开始（恢复失败回退完整握手、或宿主重连）：全部复位。
+    ///
+    /// 新会话的 revision 从 1 重新开始，本地若停在上一会话的更大值，会把所有合法
+    /// 快照判成 stale 并永久锁死注入且不报错（评审 B2）。
+    pub fn reset_for_new_session(&mut self) {
+        *self = Self::unknown();
     }
 
     /// 恢复时对端带来的权限 revision 是否可信：必须是主机当前（或更新）的 revision。

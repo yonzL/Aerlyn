@@ -61,6 +61,8 @@ impl RttEstimator {
 pub struct ClockBaseline {
     baseline_us: Option<i128>,
     last_adjust_ms: u64,
+    /// 连续被判定为离群的样本数；达到阈值就重锚。
+    outliers: u32,
 }
 
 impl ClockBaseline {
@@ -71,6 +73,8 @@ impl ClockBaseline {
     /// 要发一条极大的 `ts_us`，基线就被永久拉到极负，之后所有延迟读数失真
     /// （评审 11）。
     pub const OUTLIER_US: i128 = 5_000_000;
+    /// 连续这么多次离群就重锚到当前样本（防止首样本把基线钉死）。
+    pub const OUTLIER_STREAK: u32 = 8;
 
     pub fn new() -> Self {
         Self::default()
@@ -80,6 +84,7 @@ impl ClockBaseline {
     pub fn reanchor(&mut self) {
         self.baseline_us = None;
         self.last_adjust_ms = 0;
+        self.outliers = 0;
     }
 
     /// Observe one input timestamp pair. `now_ms` is used only to rate-limit
@@ -94,8 +99,17 @@ impl ClockBaseline {
             Some(mut baseline) => {
                 if (delta - baseline).abs() > Self::OUTLIER_US {
                     // 离群样本：不更新基线、不推进调整时钟。
+                    // 但连续离群说明基线本身可能已被首样本毒化（评审 C2）：
+                    // 连续 OUTLIER_STREAK 次就重锚到当前样本。
+                    self.outliers = self.outliers.saturating_add(1);
+                    if self.outliers >= Self::OUTLIER_STREAK {
+                        self.baseline_us = Some(delta);
+                        self.last_adjust_ms = now_ms;
+                        self.outliers = 0;
+                    }
                     return delta;
                 }
+                self.outliers = 0;
                 if delta < baseline {
                     baseline = delta;
                     self.last_adjust_ms = now_ms;

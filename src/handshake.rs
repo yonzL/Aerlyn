@@ -398,6 +398,13 @@ pub fn client_resume<C: MessageIo>(
     if result.session_id != session.session_id {
         return Err(HandshakeError::Protocol("resume changed session id"));
     }
+    // 没有权限快照就不算恢复成功（§4.3）：客户端必须在收到快照前拒绝，
+    // 不然会带着旧权限或永久锁死进入会话（评审 B4）。
+    if result.permission_revision == 0 {
+        return Err(HandshakeError::ResumeDenied(
+            crate::error::ErrorCode::Unauthorized.code(),
+        ));
+    }
     let mut resumed = session.clone();
     resumed.resume_ticket = result.ticket;
     resumed.permission_revision = result.permission_revision;

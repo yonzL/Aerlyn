@@ -105,3 +105,12 @@ cargo doc --no-deps --offline
 - [x] 变严的行为写进 [发布说明](../development/release-notes/v2.6.2.md)：credit 夹取、普通窗口块对齐、通道号 1..=7；
 - [x] 评审页「修复状态」全部标为已修，`known-issues` 的遗留段标注已修；
 - [x] annotated tag `v2.6.2`，不移动 `v2.6.0` / `v2.6.1`。
+
+### v2.6.3（2026-12-02，第二轮独立评审）
+
+- [x] `cargo test --workspace --all-targets --all-features --offline` → 370 passed / 0 failed；
+- [x] clippy / fmt / doc 全绿；`consistency_audit` + `spec_consistency`（含 AW-REQ-099–105 与常量断言）全绿；
+- [x] 两处**互操作变化**写进发布说明：`FEC_RS` 系数（2.6.0 不互通）、尾组校验片统一 1080 B；
+- [x] 恢复路径的两侧责任写进规范 §4.3（主机 `restore_permissions`、客户端 `begin_new_session`）；
+- [x] 评审页新增「第二轮独立评审」小节，第一轮第 10 条的过宽表述已修正；
+- [x] annotated tag `v2.6.3`，不移动既有 tag。

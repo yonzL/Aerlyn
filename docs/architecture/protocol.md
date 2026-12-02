@@ -1,15 +1,15 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.6.2（wire 400）
+title: Aerlyn Wire 协议规范 2.6.3（wire 400）
 status: active
-version: 2.6.2
+version: 2.6.3
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.6.2
+# Aerlyn Wire 协议规范 2.6.3
 
 Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.6.1 的完整线格式与状态机规范；2.6.1 是评审修复补丁（3 RTT 握手、FEC 校验片上界与恢复系数、恢复期权限门禁、文件/通道 token 硬化），wire 仍 `400`；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
@@ -289,6 +289,15 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 - 客户端在收到快照前**不得**注入输入：`SessionMachine::input_allowed()` 在快照到达前为 `false`；
 - handshake 返回的 `Session` 结构有一个 `permission_revision` 字段，表示本端当前广告的 revision；主机变更权限时必须同步它，否则下一次恢复会带旧 revision。
 
+**恢复期的两侧责任（2.6.3）**：
+
+| 侧 | 必须做 | 不做会怎样 |
+|---|---|---|
+| 主机 | 把上一会话的权限视图交给 `SessionMachine::restore_permissions()`，恢复后仍然按它执行门禁 | 新建 machine 默认是 owner + 全量，一个被降权的对端恢复后直接提权 |
+| 主机 | 恢复后重发 `permission_snapshot()` | 对端一直等不到快照，注入被封 |
+| 客户端 | 恢复**失败**时（`ResumeResult.ok == false` 或本地拒绝恢复）调 `begin_new_session()` | 上一会话的 revision 会把新会话的合法快照全判成 stale，注入永久锁死且不报错 |
+| 客户端 | 恢复**成功**时不要调 `begin_new_session()`（重发快照仍用同 revision） | 会把上一会话的权限记忆全部丢掉 |
+
 ---
 
 ## 5. 能力与编码协商
@@ -403,7 +412,7 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 | 0 | 1 | `fmt` | 恒为 1 |
 | 1 | 1 | `flags` | 见 6.2 |
 | 2 | 1 | `codec_id` | 编码器标识 |
-| 3 | 1 | `hdr_len` | `36 + 8 * rect_count`，上限 255 |
+| 3 | 1 | `hdr_len` | `36 + 8 * rect_count`，上限 255；**必须严格相等**，多一个字节即 `BadRectCount` |
 | 4 | 4 | `frame_id` | 单调递增，恢复与 ack 的基准 |
 | 8 | 4 | `request_id` | 回应 `VideoConfig.req_id`；`RequestKeyframe` 无 `req_id`，此时由主机填 `0` 或内部序号，客户端不据此匹配 |
 | 12 | 2 | `frag_idx` | 分片序号，从 0 起 |
@@ -459,9 +468,9 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 ### 6.5 XOR FEC
 
-每 `G` 个数据分片（默认 `G = 16`，即 `VIDEO_DATAGRAM_FEC_GROUP`）生成校验片。**`G` 写在校验片头的 `reserved` 字节里，接收方必须从该字节读取，不得假定为 16**；校验片的 `reserved ∉ 2…64` 或 `frag_index ≥ frag_count / G` → 整报丢弃。
+每 `G` 个数据分片（默认 `G = 16`，即 `VIDEO_DATAGRAM_FEC_GROUP`）生成校验片。**`G` 写在校验片头的 `reserved` 字节里，接收方必须从该字节读取，不得假定为 16**；校验片的 `reserved ∉ 2…64` 或 `frag_index ≥ ceil(frag_count / G)` → 整报丢弃（组数含不足 `G` 片的尾组）。
 
-校验片：`flags` 置 `PARITY`，`frag_index = 组序号`（必须 `< frag_count / G`），载荷为该组全部数据分片逐字节 XOR（组内片长不一致时按最长片对齐、缺位视为 0，因此 XOR 校验片载荷恒为 1080 B）。
+校验片：`flags` 置 `PARITY`，`frag_index = 组序号`（必须 `< ceil(frag_count / G)`），载荷为该组全部数据分片逐字节 XOR（组内片长不一致时按最长片对齐、缺位视为 0，因此 XOR 校验片载荷恒为 1080 B）。
 
 恢复条件：某组内**恰好缺 1 片**，且该片不是帧尾槽位（除非该帧已声明 `FRAME_TAIL`，见下），可用校验片逐字节还原。缺 2 片及以上（RS 后端除外，见 §6.5.2）无法恢复，只能等重传或等 IDR。校验片自身丢失不影响正确性。
 
@@ -499,10 +508,11 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 | `flags` bit2 `PARITY_RS` | 本校验片是 RS，不是 XOR |
 | `flags` bit8–15 | 本组内第几个校验片（`parity_index`，0…3） |
 
-`reserved` 仍是组大小 `G`，`frag_index` 仍是组序号；**既有校验判据不变**（`reserved ∈ 2…64`、`frag_index < frag_count / G`），所以未协商的接收方只会把这些校验片当成不认识的扩展而丢弃那几片，不会解错帧。
+`reserved` 仍是组大小 `G`，`frag_index` 仍是组序号；**既有校验判据不变**（`reserved ∈ 2…64`、`frag_index < ceil(frag_count / G)`），所以未协商的接收方只会把这些校验片当成不认识的扩展而丢弃那几片，不会解错帧。
 
 - 码元：GF(256)，多项式 `0x11d`，Cauchy 矩阵；单擦除走一次除法（不做矩阵求逆），多擦除做有界消元（≤ 4×4）；
-- 每组校验片数 `m` 由发送方按 `NetReport.loss_ppm` 自适应（1…4），接收方按收到的校验片个数得知实际 `m`；
+- **系数是固定列号，不是「按收到的片数推断」**：`x_i = i`（`i` = `parity_index`，0…3）、`y_j = 4 + j`（`j` = 组内数据片序号），系数 `c_{i,j} = 1/(i ⊕ (4+j))` 只取决于 `(i, j)`，与本次实际发出了几片无关。接收方**不得**用收到的校验片个数或最大序号反推 `m`——那样一丢高序号校验片就会用错系数并静默产出坏帧；
+- 每组校验片数 `m` 由发送方按 `NetReport.loss_ppm` 自适应（1…4），接收方按 `parity_index` 直接取对应行；接受任何 `parity_index < 4` 的校验片；
 - 一组内丢片数 ≤ 可用 RS 校验片数时可恢复；超过时不得编造帧，回到 `SliceNack`/IDR；
 - 一组里同时出现 XOR 与 RS 校验片时以 RS 为准（`parity_index` 为 0 的那片可能两种都不是，接收方按 bit2 判定）。
 
@@ -516,6 +526,10 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 实测：1% 丢包下用 1 片（开销 3.12%），2% 升到 2 片，5% 升到 4 片；10% 仍被 4 片上限夹住，
 恢复率 70% 左右属已知边界——超过它只能靠重传或降码率，不得靠继续堆冗余。
+
+**与 2.6.0 不互通（规范性警告）**：2.6.0 的实现用 `y_j = m + j` 求系数（m 为本次实发片数），与本节定义的固定列号不同。
+`proto_version` 仍是 `400`、能力位也相同，双方**无法**探测对方版本，所以禁止在同一会话两端分别运行 2.6.0 与 2.6.1+ 的 `FEC_RS`；
+未协商 `FEATURE_FEC_RS` 时不受影响。
 
 
 ### 6.6 重组与解码
@@ -619,6 +633,7 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 - `RttEstimator`：以采样最小值作基线，均值用 EWMA（α = 1/8）平滑；
 - `ClockBaseline`：以 `min(recv_time − pts)` 为基线，允许 1 ms/s 的时钟向上漂移（`MAX_ADJUST_US_PER_SEC = 1000`）；
 - **离群样本不得污染基线**：单条样本与当前基线的偏离超过 `OUTLIER_US`（5 s）时，该样本仍返回它自己的 `delta` 给调用方，但**不参与基线更新**，否则对端只要发一条极大的 `ts_us` 就能把后续所有延迟读数拉偏；
+- **自恢复**：连续 `OUTLIER_STREAK`（8）条样本都被判离群时，基线重锚到当前样本——否则首样本被毒化后，后续合法样本会全部被当成离群丢弃，没有任何自动恢复（`reanchor()` 只在宿主显式调用时生效）；
 - **重锚**：`reanchor()` 丢弃当前基线，下一次 `observe` 重新错；回退路径由宿主在重连/长时间空闲时调用；
 - 二者供抖动缓冲与超时判定使用，属于 engine 层，不入线格式。
 
@@ -755,7 +770,8 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 - `clock_skew_ppm` 用最小二乘拟合到达时刻与 `pts_us` 的斜率，供长时间播放的漂移补偿；
 - 统计字段：`received / played / dropped_late / duplicates / recovered_red / target_ms / max_jitter_ms / playout_delay_ms / clock_reanchors / clock_skew_ppm`。
 - **缓冲有界**：同时保留的包数 ≤ `MAX_JITTER_PACKETS = 512`（≈ 5.1 s 音频），超出丢最旧并计入 `dropped_late`；
-- **PTS 上限**：单包相对首包的 PTS 偏移超过 `MAX_PTS_SKEW_US`（5 分钟）时按上限计算播放时间，并用 `saturating_add` 累加——既不让畸形时间戳把 `due` 撒到无穷远、把包永久卡在队头，也不让 debug 构建因加法溢出 panic。
+- **PTS 上限与锚点滑动**：单包相对**当前锚点**的 PTS 偏移超过 `MAX_PTS_SKEW_US`（5 分钟）且该包自身时间基健康（它的到达延迟与锚点的到达延迟相差不超过目标窗）时，把锚点前移到该包；否则按上限夹住。排期仍用 `saturating_add`。
+  这样连续播放超过 5 分钟不会因上限冻结 `due`（那会让抖动缓冲失效并开始丢包），畸形时间戳也仍然被夹住。
 
 ---
 

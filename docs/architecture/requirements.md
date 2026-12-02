@@ -259,3 +259,15 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 | AW-REQ-096 | 抖动缓冲同时保留 ≤ 512 包，超出丢最旧并计 `dropped_late`；PTS 偏移夹到 5 分钟且用 `saturating_add`，畸形时间戳不得 panic 或卡住队头。 | `src/audio.rs` | `tests/review_fixes.rs::review_9_*` |
 | AW-REQ-097 | `ClockBaseline` 忽略偏离基线超过 5 s 的离群样本（仍返回其 delta），并提供 `reanchor()`。 | `src/timing.rs` | `tests/review_fixes.rs::review_11_*` |
 | AW-REQ-098 | 平面通道号判据三处一致（1..=7）；`block_size = 0` 的窗口配置不得触发除零 panic。 | `src/channel.rs`、`src/transfer.rs::effective_block` | `tests/review_fixes.rs::review_12_*` |
+
+### 3.16 第二轮评审修复（2.6.3）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-099 | `restore_resume` 只对客户端复位权限；主机用 `restore_permissions()` 装载上一会话的权限视图，否则会把整个会话锁成 `Error{3}` 或把降权对端提成 owner。 | `SessionMachine::restore_resume`、`restore_permissions` | `tests/review_fixes.rs::review_b1_*` |
+| AW-REQ-100 | 恢复失败/重新握手时必须 `begin_new_session()`：权限与隐私副本全部复位，新会话的 revision 从 1 重新开始。 | `PermissionState::reset_for_new_session`、`PrivacyTracker::reset`、`SessionMachine::begin_new_session` | `tests/review_fixes.rs::review_b2_*` |
+| AW-REQ-101 | `now_ms == 0` 的时钟回退必须走统一入口 `clock_ms()`：通道 token TTL、入站 Ping 限流、幂等表窗口都不得拿裸 `0` 做时间运算。 | `SessionMachine::clock_ms` | `tests/review_fixes.rs::review_b3_*`、`review_7_token_ttl_*` |
+| AW-REQ-102 | `client_resume` 必须拒绝 `permission_revision == 0` 的恢复；`FileDone.size` 与 `FileMeta.size` 同样受 `MAX_FILE_BYTES` 约束。 | `client_resume`、`machine.rs` 的 FileDone 分支 | `tests/review_fixes.rs::review_b5_*` |
+| AW-REQ-103 | `FEC_RS` 的 Cauchy 系数是固定列号（`y_j = 4 + j`），不得按收到的片数反推 `m`；尾组校验片恒为 1080 B 并接受 2.6.2 的短形式；`tail_len` 在写状态前比对且不符即丢帧；RS 与 XOR 同槽位不冲突。 | `src/fec.rs::RS_PARITY_SLOTS`、`video_datagram.rs` 的 `shard_len_acceptable`/`push`/`set_tail` | `src/video_datagram.rs::round2_fix_tests`（4 个） |
+| AW-REQ-104 | 音频锚点必须在 PTS 偏移超过 `MAX_PTS_SKEW_US` 且样本健康时前移，连续播放超过 5 分钟不得让排期失效；`ClockBaseline` 连续 8 条离群必须自动重锚。 | `src/audio.rs::push`、`src/timing.rs` | `audio::tests::ten_minute_playout_delay_stays_bounded`、`tests/review_fixes.rs::review_11_*` |
+| AW-REQ-105 | `hdr_len` 必须严格等于 `36 + 8*rect_count`；`PlaneMessage` 必须能解码 ch2 `FRAME_TAIL`；窗口算式的所有除法都走 `effective_block`。 | `src/media.rs::decode_any`、`src/plane_message.rs`、`src/transfer.rs` | `media::tests::extra_header_bytes_are_rejected`、`tests/review_fixes.rs::review_c3_*` |

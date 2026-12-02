@@ -217,14 +217,23 @@ impl SessionMachine {
         self.now_ms = now_ms;
     }
 
-    pub fn channel_token_valid(&self, now_ms: u64) -> bool {
-        // `now_ms == 0` 表示宿主没提供时钟：回退到真实时钟，而不是把
-        // `0.saturating_sub(...)` 当成「刚签发」（那样 TTL 永不生效）。
-        let now = if now_ms == 0 {
+    /// 统一时钟入口。
+    ///
+    /// `now_ms == 0` 表示宿主没提供时钟。所有拿它做时间运算的地方都必须走这里：
+    /// 否则 `0.saturating_sub(x) == 0` 会让限流窗口永不滑动、幂等表永不过期
+    /// （评审 B3）。
+    pub fn clock_ms(&self) -> u64 {
+        if self.now_ms == 0 {
             crate::timeouts::unix_ms()
         } else {
-            now_ms
-        };
+            self.now_ms
+        }
+    }
+
+    pub fn channel_token_valid(&self, now_ms: u64) -> bool {
+        // `now_ms == 0` 时回退真实时钟，而不是把 `0.saturating_sub(...)` 当成
+        // 「刚签发」（那样 TTL 永不生效）。
+        let now = if now_ms == 0 { self.clock_ms() } else { now_ms };
         if self.channel_token.is_none() {
             return false;
         }
@@ -406,13 +415,33 @@ impl SessionMachine {
         self.clip_seq = snapshot.clip_seq;
         self.audio = snapshot.audio;
         self.video = snapshot.video;
-        // 恢复后权限回到「快照未知」：主机重发前不得注入输入。
-        self.permissions.reset_for_resume();
+        // 只有**客户端**要回到「等快照」：主机是权威方，收不到 `PermissionChanged`，
+        // 复位后没有任何内建路径能解锁，会把整个会话锁成 Error{3}（评审 B1）。
+        if self.side == Side::Client {
+            self.permissions.reset_for_resume();
+        }
         self.state = if self.video.is_some() {
             SessionState::Streaming
         } else {
             SessionState::Ready
         };
+    }
+
+    /// 主机恢复时装载上一会话的权限视图。
+    ///
+    /// `restore_resume` 不携带权限（`ResumeSnapshot` 没有该字段），新建的机器只能是
+    /// `owner + ALL`；不显式装载就会把一个被降权的对端在恢复后提成 owner。
+    pub fn restore_permissions(&mut self, state: crate::permission::PermissionState) {
+        self.permissions = state;
+    }
+
+    /// 开始一个新会话：权限与隐私副本全部复位（评审 B2）。
+    ///
+    /// 恢复失败回退完整握手、或宿主复用同一 `SessionMachine` 重连时必须调用，
+    /// 否则上一会话的 revision 会把新会话的合法快照全判成 stale。
+    pub fn begin_new_session(&mut self) {
+        self.permissions.reset_for_new_session();
+        self.privacy.reset();
     }
 
     /// 应用一条 control 消息，返回需要立刻回发的消息。
@@ -573,6 +602,12 @@ impl SessionMachine {
                 self.file_mut(l.task_id)?;
             }
             ControlMessage::FileDone(d) => {
+                // `FileDone` 是双向的：客户端也能写进来，同样要封顶（评审 B5）。
+                if d.size > crate::transfer::MAX_FILE_BYTES {
+                    return Err(MachineError::Protocol(
+                        "FileDone.size exceeds the file limit",
+                    ));
+                }
                 let task = self.file_mut(d.task_id)?;
                 task.done = d.ok;
                 task.size = d.size;
@@ -633,7 +668,7 @@ impl SessionMachine {
                     return Err(MachineError::Protocol("role cannot capture"));
                 }
                 if let Some(op_id) = cad.op_id {
-                    match self.idempotency.admit(op_id, self.now_ms) {
+                    match self.idempotency.admit(op_id, self.clock_ms()) {
                         Admit::Fresh => {}
                         Admit::Replay(reply) => replies.push(reply),
                         Admit::Pending => replies.push(outcome_unknown(0)),
@@ -651,7 +686,7 @@ impl SessionMachine {
                     return Err(MachineError::Protocol("role cannot mutate files"));
                 }
                 if let Some(op_id) = m.op_id {
-                    match self.idempotency.admit(op_id, self.now_ms) {
+                    match self.idempotency.admit(op_id, self.clock_ms()) {
                         Admit::Fresh => {}
                         Admit::Replay(reply) => return Ok(vec![reply]),
                         Admit::Pending => return Ok(vec![outcome_unknown(m.req_id)]),
@@ -666,7 +701,7 @@ impl SessionMachine {
                     return Err(MachineError::Protocol("role cannot mutate files"));
                 }
                 if let Some(op_id) = m.op_id {
-                    match self.idempotency.admit(op_id, self.now_ms) {
+                    match self.idempotency.admit(op_id, self.clock_ms()) {
                         Admit::Fresh => {}
                         Admit::Replay(reply) => return Ok(vec![reply]),
                         Admit::Pending => return Ok(vec![outcome_unknown(m.req_id)]),
@@ -682,7 +717,7 @@ impl SessionMachine {
                     return Err(MachineError::Protocol("role cannot mutate files"));
                 }
                 if let Some(op_id) = m.op_id {
-                    match self.idempotency.admit(op_id, self.now_ms) {
+                    match self.idempotency.admit(op_id, self.clock_ms()) {
                         Admit::Fresh => {}
                         Admit::Replay(reply) => return Ok(vec![reply]),
                         Admit::Pending => return Ok(vec![outcome_unknown(m.req_id)]),
@@ -852,23 +887,23 @@ impl SessionMachine {
                 return Err(MachineError::Protocol("Resume after Welcome"));
             }
             ControlMessage::ResumeResult(r) => {
-                // 权限门禁在状态机主路径上执行，不依赖调用方额外调用。
-                if let Err(info) = self.check_resume_permissions(r) {
-                    if r.ok {
-                        let mut bye = crate::message::Bye {
-                            code: info.code,
-                            reason: String::new(),
-                        };
-                        bye.reason = "resume without a usable permission snapshot".into();
-                        replies.push(ControlMessage::Bye(bye));
-                        self.state = SessionState::Closing;
-                    }
+                if !r.ok {
+                    // 恢复被拒：调用方将回退完整握手，先把上一会话的权限/隐私副本清干净。
+                    self.begin_new_session();
+                } else if let Err(info) = self.check_resume_permissions(r) {
+                    // 权限门禁在状态机主路径上执行，不依赖调用方额外调用。
+                    let bye = crate::message::Bye {
+                        code: info.code,
+                        reason: "resume without a usable permission snapshot".into(),
+                    };
+                    replies.push(ControlMessage::Bye(bye));
+                    self.state = SessionState::Closing;
                 }
             }
             ControlMessage::Ping(p) => {
                 self.last_ping = Some(p.seq);
                 // 入站 Ping 速率超限：直接以 Bye{8} 结束，不继续被喂。
-                if self.inbound_pings.observe(self.now_ms) {
+                if self.inbound_pings.observe(self.clock_ms()) {
                     self.state = SessionState::Closed;
                     return Ok(vec![ControlMessage::Bye(crate::message::Bye {
                         code: crate::error::ErrorCode::ProtocolError.code(),
@@ -1084,7 +1119,7 @@ impl SessionMachine {
     /// 宿主执行完一个带 `op_id` 的侧效动作后登记首次结果；
     /// 之后同 `op_id` 的重放会直接拿到这条结果。
     pub fn complete_op(&mut self, op_id: u32, reply: ControlMessage) {
-        let now = self.now_ms;
+        let now = self.clock_ms();
         self.idempotency.complete(op_id, now, reply);
     }
 }

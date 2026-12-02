@@ -32,6 +32,8 @@ pub enum PlaneMessage {
         payload: Vec<u8>,
     },
     StreamEnd(StreamEnd),
+    /// 2.4.0：帧尾有效长度（ch2 type=3）。
+    FrameTail(crate::plane::FrameTail),
     FileChunk(FileChunk),
     FileAck(FileAck),
     FileEnd(FileEnd),
@@ -127,6 +129,10 @@ impl PlaneMessage {
                 }
                 type_id::video::STREAM_END => {
                     Ok(Self::StreamEnd(StreamEnd::decode(&frame.payload)?))
+                }
+                type_id::video::FRAME_TAIL => {
+                    let tail = crate::plane::FrameTail::decode(&frame.payload)?;
+                    Ok(Self::FrameTail(tail))
                 }
                 _ => Err(unsupported(frame)),
             },

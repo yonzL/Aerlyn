@@ -200,7 +200,7 @@ impl FileWindowConfig {
         if u64::from(index) >= self.block_count() {
             None
         } else {
-            Some(u64::from(index) * u64::from(self.block_size))
+            Some(u64::from(index) * u64::from(effective_block(self.block_size)))
         }
     }
 }
@@ -351,7 +351,7 @@ pub fn validate_file_accept(
     if accept.resume_offset > config.size {
         return Err(TransferError::BeyondEnd);
     }
-    let block_size = u64::from(config.block_size);
+    let block_size = u64::from(effective_block(config.block_size));
     if accept.resume_offset % block_size != 0 && accept.resume_offset != config.size {
         return Err(TransferError::BadBlock {
             expected: accept.resume_offset / block_size * block_size,
@@ -435,7 +435,8 @@ impl FileSendWindow {
     /// 从已确认的前缀偏移继续发送；`offset` 必须落在块边界上，且不能超过文件尾。
     pub fn resume_at(&mut self, offset: u64) -> Result<(), TransferError> {
         if offset > self.config.size
-            || (offset != self.config.size && offset % u64::from(self.config.block_size) != 0)
+            || (offset != self.config.size
+                && offset % u64::from(effective_block(self.config.block_size)) != 0)
         {
             return Err(TransferError::BadResumeOffset { offset });
         }
@@ -520,7 +521,8 @@ impl FileRecvWindow {
     /// 从已经校验过的前缀继续接收；`offset` 必须是块边界。
     pub fn resume_at(&mut self, offset: u64) -> Result<(), TransferError> {
         if offset > self.config.size
-            || (offset != self.config.size && offset % u64::from(self.config.block_size) != 0)
+            || (offset != self.config.size
+                && offset % u64::from(effective_block(self.config.block_size)) != 0)
         {
             return Err(TransferError::BadResumeOffset { offset });
         }
@@ -650,11 +652,11 @@ impl FileSparseSendWindow {
             });
         }
         if ack.received_upto != self.config.size
-            && ack.received_upto % u64::from(self.config.block_size) != 0
+            && ack.received_upto % u64::from(effective_block(self.config.block_size)) != 0
         {
             return Err(TransferError::BadBlock {
-                expected: ack.received_upto / u64::from(self.config.block_size)
-                    * u64::from(self.config.block_size),
+                expected: ack.received_upto / u64::from(effective_block(self.config.block_size))
+                    * u64::from(effective_block(self.config.block_size)),
                 got: ack.received_upto,
             });
         }
@@ -731,10 +733,10 @@ impl FileSparseRecvWindow {
         if end > self.config.size {
             return Err(TransferError::BeyondEnd);
         }
-        if offset % u64::from(self.config.block_size) != 0 {
+        if offset % u64::from(effective_block(self.config.block_size)) != 0 {
             return Err(TransferError::BadBlock {
-                expected: offset / u64::from(self.config.block_size)
-                    * u64::from(self.config.block_size),
+                expected: offset / u64::from(effective_block(self.config.block_size))
+                    * u64::from(effective_block(self.config.block_size)),
                 got: offset,
             });
         }
@@ -745,7 +747,7 @@ impl FileSparseRecvWindow {
                 got: u64::from(len),
             });
         }
-        let index = (offset / u64::from(self.config.block_size)) as u32;
+        let index = (offset / u64::from(effective_block(self.config.block_size))) as u32;
         self.received.set(index)?;
         self.advance();
         Ok(self.ack())
@@ -760,7 +762,8 @@ impl FileSparseRecvWindow {
 
     fn advance(&mut self) {
         while self.received_upto < self.config.size {
-            let index = (self.received_upto / u64::from(self.config.block_size)) as u32;
+            let index =
+                (self.received_upto / u64::from(effective_block(self.config.block_size))) as u32;
             if !self.received.get(index).unwrap_or(false) {
                 break;
             }
@@ -970,7 +973,7 @@ impl ClipSendWindow {
             self.acked_upto = ack.received_upto;
         }
         self.in_flight = (self.next_offset - self.acked_upto)
-            .div_ceil(self.config.block_size)
+            .div_ceil(effective_block(self.config.block_size))
             .min(u32::from(u16::MAX)) as u16;
         Ok(())
     }

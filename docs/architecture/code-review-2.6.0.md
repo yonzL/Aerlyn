@@ -167,3 +167,29 @@ P1 与 P2 已在 `2.6.1` 修复；P3/P4 与附录项已在 `2.6.2` 修复。全�
 
 > 第 5 条的取舍：改**规范**而不是改代码。理由是代码的 `Retryable` 判定符合 §13 自己的类别定义（瞬时错误可重试），
 > 而改代码会在一个 patch 版本里静默改变线上的 `class` 字节与宿主重试行为。规范侧改动不产生任何运行时变化。
+
+## 第二轮独立评审（2026-12-02，2.6.3 修复）
+
+三路并行只读评审（媒体/FEC、握手/状态机/权限、传输/音频/时钟/规范一致性）在 2.6.2 上复核，
+重点找「上一轮修复本身错或不完整」的地方。共 15 条，全部在 `2.6.3` 修复。
+
+| 来源 | 问题 | 修法 |
+|---|---|---|
+| A1（P2） | 2.6.1 改了 `FEC_RS` 系数为固定 4 槽，但 §6.5.2 仍写「接收方按收到的片数推断 `m`」，跨实现会静默坏帧 | 规范钉死 `x_i = i`、`y_j = 4+j`、不得反推；并写清 2.6.0 与 2.6.1+ 的 `FEC_RS` 不互通 |
+| A2（P2） | 规范写 `frag_index < frag_count / G`（整除），实现用 `ceil`；尾组校验片长度实现发 `tail_len`、规范说 1080 | 规范三处改 `ceil`；收发两端统一为满 1080 B（并兼容 2.6.2 的短形式） |
+| A3（P3） | `MAX_PARITY_SHARDS_PER_FRAME = 64×4` 漏了小 `G`：`G=2` 时合法发送端有 512 片，第 257 片起被拒 | 每帧上限改为 `ceil(frag_count/G)×4`，硬上限 2048 |
+| A4（P3） | `tail_len` 比对在写入状态**之后**，不符时帧卡在 pending 且 `missing=0`；`set_tail` 不做反向校验 | 比对前置 + 不符即丢帧；`set_tail` 对已到的末片做反向校验 |
+| A5（P3） | 同组同槽位的 RS 与 XOR 撞键 → `DuplicateConflict` 整帧作废，与 §6.5.2「以 RS 为准」相反 | 键里带上类别，两种校验片并存 |
+| A6（P4） | `hdr_len` 允许大于 `36+8*rect`（多余字节被当头部）；`PlaneMessage` 解不了 ch2 `FRAME_TAIL` | `hdr_len` 严格相等；`PlaneMessage` 增加 `FrameTail` |
+| B1（P2） | `restore_resume` 对**主机**也复位权限 → 恢复后把所有受门禁消息拒成 `Error{3}` | 只对客户端复位；主机改用 `restore_permissions()` 装载上一会话视图 |
+| B2（P2） | `revision` 不随新会话复位 → 恢复失败回退完整握手后，合法快照被判 stale，注入永久锁死且不报错 | 新增 `begin_new_session()`（权限 + 隐私复位），`ResumeResult.ok == false` 时调用 |
+| B3（P2） | `now_ms == 0` 的时钟回退只在 token TTL 一处——第 21 条入站 `Ping` 直接 `Bye{8}`，幂等表永不回收 | 统一 `clock_ms()`，三处消费点全走它 |
+| B4（P2） | `client_resume` 不校验 `permission_revision`，§4.3 的 `Bye{3}` 在自带恢复入口上不生效 | `client_resume` 拒绝 `permission_revision == 0` |
+| B5（P4） | `FileDone.size` 无上限（同批只给 `FileMeta.size` 加了） | `FileDone.size` 同样封顶 |
+| C1（P2） | `MAX_PTS_SKEW_US` 用「会话首包」作绝对基准 → 连续播放 5 分钟后排期冻结，抖动缓冲失效并丢包 | 锚点在样本健康时前移；测试改为比较首末分钟的排期延迟 |
+| C2（P3） | `ClockBaseline` 的 `None` 分支对首样本无约束，首样本投毒后全被判离群且无自恢复 | 连续 8 条离群自动重锚 |
+| C3（P4） | `effective_block` 只替换了部分调用点：`resume_at`/`on_ack` 仍可除零，1…63 KiB 的块大小会让块数与步进互相矛盾 | 所有除法走 `effective_block`；测试覆盖 0 与 4096 |
+| C4（P4） | 2.6.2 新增的边界常量没有任何「代码 ↔ 规范」断言 | `spec_consistency::patch_bound_constants_match_spec` |
+
+> **上一轮第 10 条的表述修正**：当时标「已修」只覆盖了尾组与 `tail_len`，`hdr_len` 与
+> `PlaneMessage` 的解码盲区其实是 A6 才修完的——本轮一并关闭。

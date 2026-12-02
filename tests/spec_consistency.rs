@@ -646,6 +646,13 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         "AW-REQ-096",
         "AW-REQ-097",
         "AW-REQ-098",
+        "AW-REQ-099",
+        "AW-REQ-100",
+        "AW-REQ-101",
+        "AW-REQ-102",
+        "AW-REQ-103",
+        "AW-REQ-104",
+        "AW-REQ-105",
         "INV-01",
         "INV-02",
         "INV-03",
@@ -885,5 +892,45 @@ fn protocol_spec_error_classes_match_code() {
     assert_eq!(
         documented, expected,
         "protocol.md §13 的类别列与 ErrorCode::class() 漂移"
+    );
+}
+
+/// 2.6 补丁新增的边界常量必须与规范文本同步（评审 C4）。
+///
+/// 这几个数值写在 `protocol.md` 的正文句子里，代码改一边、文档不改就不会有人发现。
+#[test]
+fn patch_bound_constants_match_spec() {
+    // 音频抖动缓冲：512 包 ≈ 5.1 s
+    assert!(
+        SPEC.contains(&format!(
+            "`MAX_JITTER_PACKETS = {}`",
+            aerlyn_wire::MAX_JITTER_PACKETS
+        )),
+        "protocol.md §10.3 缺少 MAX_JITTER_PACKETS = {} 的声明",
+        aerlyn_wire::MAX_JITTER_PACKETS
+    );
+    // PTS 偏移上限：5 分钟
+    assert_eq!(aerlyn_wire::MAX_PTS_SKEW_US, 300_000_000);
+    assert!(
+        SPEC.contains("`MAX_PTS_SKEW_US`（5 分钟）"),
+        "protocol.md §10.3 缺少 PTS 偏移上限"
+    );
+    // 时钟基线离群阈值与连续次数
+    assert_eq!(aerlyn_wire::ClockBaseline::OUTLIER_US, 5_000_000);
+    assert!(
+        SPEC.contains("`OUTLIER_US`（5 s）"),
+        "protocol.md §7.5 缺少离群阈值"
+    );
+    // file credit 区间
+    assert_eq!(aerlyn_wire::MIN_FILE_CREDIT, 2);
+    assert_eq!(aerlyn_wire::MAX_FILE_CREDIT, 64);
+    assert!(
+        SPEC.contains("`2..=64`"),
+        "protocol.md §8.3 缺少 credit 区间声明"
+    );
+    // 每帧校验片硬上限
+    assert_eq!(
+        aerlyn_wire::MAX_PARITY_SHARDS_PER_FRAME,
+        512 * aerlyn_wire::MAX_RS_PARITY
     );
 }

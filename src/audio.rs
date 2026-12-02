@@ -188,6 +188,22 @@ impl JitterBuffer {
             return;
         }
 
+        // 锚点滑动：连续音频流的 `pts` 会一直远离会话首包，若只靠
+        // `MAX_PTS_SKEW_US` 硬夹，播满 5 分钟后 `due` 就冻结在 300 s 处、
+        // 排期失效（评审 C1）。只要该包自身的时间基健康就把锚点前移到它。
+        if let (Some(first_pts), Some(first_arrival)) = (self.first_pts_us, self.first_arrival_us) {
+            let skew = packet.pts_us.saturating_sub(first_pts);
+            if skew > MAX_PTS_SKEW_US {
+                let base_delay = first_arrival.saturating_sub(first_pts);
+                let pack_delay = arrival_us.saturating_sub(packet.pts_us);
+                let drift = base_delay.abs_diff(pack_delay);
+                if drift <= u64::from(self.max_target_ms) * 1_000 {
+                    self.first_pts_us = Some(packet.pts_us);
+                    self.first_arrival_us = Some(arrival_us);
+                }
+            }
+        }
+
         let rel_pts = packet
             .pts_us
             .saturating_sub(self.first_pts_us.unwrap_or(packet.pts_us));
@@ -484,11 +500,15 @@ mod tests {
 
     #[test]
     fn ten_minute_playout_delay_stays_bounded() {
+        // 10 分钟连续流：首末一分钟的**排期延迟**（pop 时刻 - 采集时刻）应当相当，
+        // 且不丢包。2.6.2 曾把 300 s 上限写成绝对基准，第 5 分钟后 due 被冻结，
+        // 延迟从 ~205 ms 崩到 ~90 ms —— 这个测试就是那次回归的看守。
         let mut jb = JitterBuffer::new(50);
-        let mut delays = Vec::with_capacity(60_000);
+        let mut early = Vec::with_capacity(6_000);
+        let mut late = Vec::with_capacity(6_000);
         for i in 0..60_000u32 {
-            let pts = i as u64 * 10_000;
-            let jitter = ((i * 37) % 200) as u64 * 1_000;
+            let pts = u64::from(i) * 10_000;
+            let jitter = u64::from((i * 37) % 200) * 1_000;
             let arrival = pts + 50_000 + jitter;
             jb.push(
                 AudioPacket {
@@ -499,11 +519,28 @@ mod tests {
                 arrival,
             );
             while let Some(packet) = jb.pop(arrival) {
-                delays.push(arrival.saturating_sub(packet.pts_us));
+                let delay = arrival.saturating_sub(packet.pts_us);
+                if packet.seq < 6_000 {
+                    early.push(delay);
+                } else if packet.seq >= 54_000 {
+                    late.push(delay);
+                }
             }
         }
-        delays.sort_unstable();
-        let p95 = delays[delays.len() * 95 / 100];
-        assert!(p95 <= MAX_TARGET_MS as u64 * 1_000 + 100_000, "p95={p95}");
+        let p95 = |v: &mut Vec<u64>| {
+            v.sort_unstable();
+            v[v.len() * 95 / 100]
+        };
+        let early_p95 = p95(&mut early);
+        let late_p95 = p95(&mut late);
+        assert_eq!(jb.stats().dropped_late, 0, "连续流不得丢包");
+        assert!(
+            late_p95 <= early_p95 + 20_000,
+            "排期延迟随时间漂移：early p95={early_p95} late p95={late_p95}"
+        );
+        assert!(
+            late_p95 <= (MAX_TARGET_MS as u64 + 200) * 1_000 + 20_000,
+            "排期延迟超出目标窗：p95={late_p95}"
+        );
     }
 }

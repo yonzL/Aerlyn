@@ -18,6 +18,12 @@ impl PrivacyTracker {
         self.current.as_ref()
     }
 
+    /// 新会话开始时丢掉上一会话的副本：主机 revision 会从 1 重新开始（评审 B2）。
+    pub fn reset(&mut self) {
+        self.current = None;
+        self.local_unlock_revision = 0;
+    }
+
     /// Returns true when the state was newer and therefore applied.
     pub fn apply(&mut self, state: PrivacyState) -> bool {
         if state.validate().is_err() {

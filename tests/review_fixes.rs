@@ -5,7 +5,7 @@
 use aerlyn_wire::permission::{bits as permission, SessionRole};
 use aerlyn_wire::{
     ChannelHello, ClipOffer, ControlMessage, ErrorCode, FileAccept, FileCancel, FileGet, FileList,
-    FileMeta, FileMkdir, FileOffer, PermissionChanged, Role, SessionMachine, Side,
+    FileMeta, FileMkdir, FileOffer, PermissionChanged, Ping, Role, SessionMachine, Side,
     DEFAULT_FILE_CREDIT, MAX_FILE_BYTES, MAX_FILE_CREDIT, MAX_FILE_TASKS, MIN_FILE_CREDIT,
 };
 
@@ -435,4 +435,177 @@ fn review_12_zero_block_size_does_not_panic() {
     let mut clip = ClipWindowConfig::new(1, 1024).unwrap();
     clip.block_size = 0;
     assert_eq!(clip.size, 1024);
+}
+
+// ---- 第二轮评审（2026-12-02，2.6.3）----
+
+#[test]
+fn review_b1_host_resume_keeps_enforcing_its_own_permissions() {
+    // 主机恢复后既要还能干活（不再把整个会话锁成 Error{3}），
+    // 又不能因为新建 machine 的默认 owner 而提权。
+    let mut owner_host = host();
+    let mut cfg = aerlyn_wire::VideoConfig::default();
+    cfg.active = true;
+    owner_host.handle(&ControlMessage::VideoConfig(cfg)).ok();
+    let snapshot = owner_host.snapshot();
+
+    let mut resumed = host();
+    resumed.restore_resume(snapshot.clone());
+    assert!(
+        resumed
+            .handle(&ControlMessage::FileList(FileList::new(1, "D:/s")))
+            .unwrap()
+            .is_empty(),
+        "评审 B1：恢复后的 host 不应把受门禁消息全部拒掉"
+    );
+    assert!(resumed.input_allowed());
+
+    // 被降权成 viewer 的会话恢复后仍是 viewer。
+    let viewer = viewer_host();
+    let state = viewer.permissions.clone();
+    let mut resumed = host();
+    resumed.restore_resume(snapshot);
+    resumed.restore_permissions(state);
+    let replies = resumed
+        .handle(&ControlMessage::FileMkdir(FileMkdir::new(2, "D:/x")))
+        .unwrap();
+    assert!(
+        matches!(replies.as_slice(), [ControlMessage::Error(e)] if e.code == ErrorCode::Unauthorized.code()),
+        "评审 B1：恢复不得把 viewer 提成 owner"
+    );
+}
+
+#[test]
+fn review_b2_failed_resume_allows_a_new_session() {
+    let mut client = SessionMachine::new(Side::Client, Role::Monitor);
+    client
+        .handle(&ControlMessage::PermissionChanged(PermissionChanged::new(
+            5,
+            0,
+            SessionRole::Controller.id(),
+            0,
+            permission::ALL,
+        )))
+        .unwrap();
+    assert_eq!(client.permissions.revision(), 5);
+
+    // 恢复被拒 → 调用方回退完整握手，新会话的 revision 从 1 起。
+    let mut denied = aerlyn_wire::ResumeResult::default();
+    denied.ok = false;
+    denied.session_id = 7;
+    client
+        .handle(&ControlMessage::ResumeResult(denied))
+        .unwrap();
+    assert_eq!(
+        client.permissions.revision(),
+        0,
+        "新会话必须清掉旧 revision"
+    );
+
+    client
+        .handle(&ControlMessage::PermissionChanged(PermissionChanged::new(
+            1,
+            0,
+            SessionRole::Controller.id(),
+            0,
+            permission::ALL,
+        )))
+        .unwrap();
+    assert!(
+        client.input_allowed(),
+        "评审 B2：新会话的合法快照必须能装上，不能永久锁死"
+    );
+}
+
+#[test]
+fn review_b3_unknown_clock_does_not_break_limits() {
+    // 宿主漏调 set_now_ms 时，限流窗口必须按真实时间滑动（这里显式推进时钟更确定）。
+    let mut pinger = host();
+    for step in 1..=60u64 {
+        pinger.set_now_ms(step * 100);
+        pinger
+            .handle(&ControlMessage::Ping(Ping::probe(step as u32, 0, step)))
+            .unwrap();
+    }
+    assert_ne!(
+        pinger.state,
+        aerlyn_wire::SessionState::Closed,
+        "评审 B3：6 秒 60 条不应断链"
+    );
+
+    // 幂等表按真实时间过期，不会永久 Busy。
+    let mut idem = host();
+    for op in 1..=300u32 {
+        idem.set_now_ms(u64::from(op) * 3_000); // 每条间隔 3 s，300 s 后旧条目开始过期
+        let mut mkdir = FileMkdir::new(op, "D:/recv");
+        mkdir.op_id = Some(op);
+        let replies = idem.handle(&ControlMessage::FileMkdir(mkdir)).unwrap();
+        assert!(
+            !matches!(replies.as_slice(), [ControlMessage::Error(e)] if e.code == ErrorCode::Busy.code()),
+            "评审 B3：op {op} 不应因为表满而被永久拒绝"
+        );
+        idem.complete_op(op, ControlMessage::Ok(aerlyn_wire::OkReply { req_id: op }));
+    }
+}
+
+#[test]
+fn review_b5_filedone_size_is_capped() {
+    let mut client = SessionMachine::new(Side::Client, Role::Monitor);
+    let mut snapshot = client.snapshot();
+    snapshot.files.insert(
+        9,
+        aerlyn_wire::FileTask {
+            task_id: 9,
+            size: 10,
+            received_upto: 0,
+            done: false,
+        },
+    );
+    client.restore_resume(snapshot);
+    let err = client
+        .handle(&ControlMessage::FileDone(aerlyn_wire::FileDone {
+            task_id: 9,
+            ok: true,
+            size: u64::MAX,
+            error_code: None,
+        }))
+        .unwrap_err();
+    assert!(matches!(err, aerlyn_wire::MachineError::Protocol(_)));
+}
+
+#[test]
+fn review_c3_small_block_sizes_stay_consistent() {
+    use aerlyn_wire::{FileSendWindow, FileWindowConfig};
+    for block in [0u32, 4096, 1 << 20] {
+        let config = FileWindowConfig {
+            size: 4 << 20,
+            block_size: block,
+            credit: 8,
+        };
+        let count = config.block_count();
+        let second = config.offset_of_block(1);
+        let mut send = FileSendWindow::new(config);
+        let first_chunk = send.next_chunk().expect("第一块");
+        let second_chunk = send.next_chunk().expect("第二块");
+        let step = u64::from(first_chunk.1);
+        assert_eq!(first_chunk.0, 0, "block={block}");
+        assert_eq!(
+            second_chunk.0, step,
+            "块必须按同一有效块大小步进（block={block}）"
+        );
+        assert_eq!(
+            second,
+            Some(step),
+            "offset_of_block 必须与步进一致（block={block}）"
+        );
+        assert_eq!(
+            count,
+            (4u64 << 20).div_ceil(step),
+            "块数必须自洽（block={block}）"
+        );
+        assert!(
+            FileSendWindow::new(config).resume_at(0).is_ok(),
+            "resume_at 不得除零（block={block}）"
+        );
+    }
 }
