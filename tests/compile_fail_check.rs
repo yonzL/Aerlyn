@@ -27,7 +27,23 @@ fn manifest() -> PathBuf {
 }
 
 fn target_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/compile-fail")
+    // 允许外部覆盖；否则用仓库内目录，但仓库不可写时回退到系统临时目录，
+    // 否则一道与「编译期检查」无关的环境问题会让整个 harness 变红（评审附）。
+    if let Some(dir) = std::env::var_os("AERLYN_COMPILE_FAIL_TARGET_DIR") {
+        return PathBuf::from(dir);
+    }
+    let in_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/compile-fail");
+    if std::fs::create_dir_all(&in_repo).is_ok() && is_writable(&in_repo) {
+        return in_repo;
+    }
+    std::env::temp_dir().join("aerlyn-compile-fail")
+}
+
+fn is_writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(".write-probe");
+    let ok = std::fs::write(&probe, b"1").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }
 
 #[test]

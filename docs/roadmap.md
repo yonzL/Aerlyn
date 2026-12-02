@@ -18,12 +18,13 @@
 - 2.5.0：韧性与可观测：传输硬门能力位 50–52 与 TCP 降级规则；`Ping.nonce` 活性判定与入站限流；`ErrorInfo.stage`；宿主指标导出契约；wire 仍 `400`。
 - 2.6.0：一致性与冻结：2.x 里程碑验收表（M1–M7）、文档链接与模块文件自动检查、冻结检查清单；wire 仍 `400`。
 - 2.6.1：评审修复补丁：握手改 3 RTT（验签后才发 Welcome）、FEC 校验片上界与固定槽位系数、恢复期权限门禁进主路径、文件任务表/入口校验、通道 token fail-closed；wire 仍 `400`。
+- 2.6.2：评审 P3/P4 收尾：credit 夹取与块对齐、音频缓冲上限与 PTS 上限、时钟基线离群与重锚、窗口配置除零守卫、通道号判据统一；线上字节零变化。
 
 ## 冻结状态
 
 - `2.6.0` 是 2.x 的功能完成点：M1–M7 全绿，`cargo test` / `clippy` / `fmt` / `doc` 全绿，wire 仍 `400`。
 - **2.6.0 已冻结**：2026-12-02 按 [冻结检查清单](development/freeze-checklist.md) 签署并打 annotated tag `v2.6.0`；逐项结果记录在该页「签署记录」。
-- **2.6.1 是冻结后的 bugfix 补丁**：修 [2.6.0 代码评审](architecture/code-review-2.6.0.md) 的 P1（4 条）与 P2（3 条），见 [发布说明](development/release-notes/v2.6.1.md)。评审剩下的 P3/P4 记在 [已知问题](known-issues.md)。
+- **2.6.1 / 2.6.2 是冻结后的 bugfix 补丁**：2.6.1 修 [2.6.0 代码评审](architecture/code-review-2.6.0.md) 的 P1（4 条）与 P2（3 条），2.6.2 修完 P3/P4 与附录项；见 [v2.6.1](development/release-notes/v2.6.1.md)、[v2.6.2](development/release-notes/v2.6.2.md) 发布说明。评审 12 条现已全部关闭。
 - 冻结后只接受 patch（文档修正或明确 bug），新能力进下一里程碑。
 
 ## 维护中

@@ -13,6 +13,10 @@ pub const DEFAULT_FILE_BLOCK: u32 = 1 << 20;
 pub const MIN_FILE_BLOCK: u32 = 64 << 10;
 pub const MAX_FILE_BLOCK: u32 = 4 << 20;
 pub const DEFAULT_FILE_CREDIT: u16 = 8;
+/// credit 的下限（协议 §8.2）。
+pub const MIN_FILE_CREDIT: u16 = 2;
+/// credit 的上限（协议 §8.2）。
+pub const MAX_FILE_CREDIT: u16 = 64;
 pub const MAX_FILE_BYTES: u64 = 8 << 30;
 pub const MAX_FILE_BLOCKS: u64 = 8192;
 pub const MAX_FILE_BITMAP_BYTES: usize = (MAX_FILE_BLOCKS as usize).div_ceil(8);
@@ -184,11 +188,12 @@ impl FileWindowConfig {
     }
 
     pub fn block_count(&self) -> u64 {
-        self.size.div_ceil(u64::from(self.block_size))
+        self.size
+            .div_ceil(u64::from(effective_block(self.block_size)))
     }
 
     fn block_len_at(&self, offset: u64) -> u64 {
-        (self.size - offset).min(u64::from(self.block_size))
+        (self.size - offset).min(u64::from(effective_block(self.block_size)))
     }
 
     pub fn offset_of_block(&self, index: u32) -> Option<u64> {
@@ -461,14 +466,20 @@ impl FileSendWindow {
                 ack: ack.received_upto,
             });
         }
+        // `received_upto` 必须是块边界（或文件尾）：否则在途字节数会被算错。
+        let block = u64::from(effective_block(self.config.block_size));
+        if ack.received_upto != self.config.size && ack.received_upto % block != 0 {
+            return Err(TransferError::BadBlock {
+                expected: ack.received_upto / block * block,
+                got: ack.received_upto,
+            });
+        }
         if ack.received_upto > self.acked_upto {
             self.acked_upto = ack.received_upto;
         }
         let unacked_bytes = self.next_offset - self.acked_upto;
-        self.in_flight = unacked_bytes
-            .div_ceil(u64::from(self.config.block_size))
-            .min(u64::from(u16::MAX)) as u16;
-        self.peer_credit = ack.credit;
+        self.in_flight = unacked_bytes.div_ceil(block).min(u64::from(u16::MAX)) as u16;
+        self.peer_credit = clamp_credit(ack.credit);
         Ok(())
     }
 }
@@ -660,7 +671,7 @@ impl FileSparseSendWindow {
             })
             .count();
         self.in_flight = pending.min(usize::from(u16::MAX)) as u16;
-        self.peer_credit = ack.credit;
+        self.peer_credit = clamp_credit(ack.credit);
         Ok(())
     }
 }
@@ -885,7 +896,7 @@ impl ClipWindowConfig {
     }
 
     fn block_len_at(&self, offset: u32) -> u32 {
-        (self.size - offset).min(self.block_size)
+        (self.size - offset).min(effective_block(self.block_size))
     }
 }
 
@@ -1139,6 +1150,27 @@ impl ClipRecvBuffer {
     }
 }
 
+/// 块大小字段是 `pub` 的，字面量构造可以把它设成 0；算式一律走这里，
+/// 0 按最小块处理，避免 `div_ceil(0)` 直接 panic（评审 12）。
+pub(crate) fn effective_block(block_size: u32) -> u32 {
+    if block_size == 0 {
+        MIN_FILE_BLOCK
+    } else {
+        block_size.clamp(MIN_FILE_BLOCK, MAX_FILE_BLOCK)
+    }
+}
+
+/// 把对端声明的 credit 收敛到协议区间（评审 8 / INV-5）。
+///
+/// `0` 是合法值（§8.3：暂停发送直到下一次 ack），保持为 0；
+/// 其余一律夹到 `MIN_FILE_CREDIT..=MAX_FILE_CREDIT`。
+fn clamp_credit(credit: u16) -> u16 {
+    if credit == 0 {
+        0
+    } else {
+        credit.clamp(MIN_FILE_CREDIT, MAX_FILE_CREDIT)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -134,10 +134,17 @@ fn read_control_bytes_limit<C: MessageIo>(conn: &mut C, max_len: usize) -> io::R
 /// 异步视频发送泵需要先把整帧的多个分片编码成独立消息，再交给传输层
 /// 的有界队列；这样队列项就是完整的 wire 消息。
 pub fn encode_frame(channel: u8, type_id: u16, flags: u16, payload: &[u8]) -> io::Result<Vec<u8>> {
+    // 三处判据必须一致：只有 ch1–ch7 是平面通道（评审 12）。ch0 走 `write_control`。
     if channel == CH_CONTROL {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "use write_control for ch0",
+        ));
+    }
+    if channel > CH_CLIPBOARD {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("bad channel {channel}: plane channels are 1..=7"),
         ));
     }
     if payload.len() > MAX_FRAME_LEN {
@@ -184,6 +191,13 @@ fn parse_frame(buf: &[u8]) -> io::Result<Frame> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "ch0 frame in binary reader",
+        ));
+    }
+    if channel > CH_CLIPBOARD {
+        // 与 `read_incoming` / `encode_frame` 保持同一判据（评审 12）。
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("bad channel {channel}: plane channels are 1..=7"),
         ));
     }
     let type_id = u16::from_be_bytes([buf[1], buf[2]]);

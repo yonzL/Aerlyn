@@ -96,3 +96,12 @@ cargo doc --no-deps --offline
 - [x] 已知行为变化逐条写进 [发布说明](../development/release-notes/v2.6.1.md)：3 RTT 握手、`ChannelHello` fail-closed、`FEC_RS` 校验片字节；
 - [x] 未修项（P3/P4）转入 [已知问题](../known-issues.md)；
 - [x] annotated tag `v2.6.1`，不移动 `v2.6.0`。
+
+### v2.6.2（2026-12-02，评审 P3/P4 收尾）
+
+- [x] `cargo test --workspace --all-targets --all-features --offline` → 360 passed / 0 failed；
+- [x] clippy / fmt / doc 全绿；`consistency_audit` + `spec_consistency`（含 AW-REQ-095–098）全绿；
+- [x] **线上字节零变化**：无新消息、无新能力位、无错误码改动，`FEC_RS` 校验片与 2.6.1 一致；
+- [x] 变严的行为写进 [发布说明](../development/release-notes/v2.6.2.md)：credit 夹取、普通窗口块对齐、通道号 1..=7；
+- [x] 评审页「修复状态」全部标为已修，`known-issues` 的遗留段标注已修；
+- [x] annotated tag `v2.6.2`，不移动 `v2.6.0` / `v2.6.1`。

@@ -6,7 +6,7 @@ use aerlyn_wire::permission::{bits as permission, SessionRole};
 use aerlyn_wire::{
     ChannelHello, ClipOffer, ControlMessage, ErrorCode, FileAccept, FileCancel, FileGet, FileList,
     FileMeta, FileMkdir, FileOffer, PermissionChanged, Role, SessionMachine, Side,
-    DEFAULT_FILE_CREDIT, MAX_FILE_BYTES, MAX_FILE_TASKS,
+    DEFAULT_FILE_CREDIT, MAX_FILE_BYTES, MAX_FILE_CREDIT, MAX_FILE_TASKS, MIN_FILE_CREDIT,
 };
 
 fn host() -> SessionMachine {
@@ -260,4 +260,179 @@ fn review_4_restore_resume_locks_input_until_the_snapshot() {
         block_size: 1 << 20,
         block_sha256: Vec::new(),
     };
+}
+
+// ---- 评审 8/9/11/12（P3/P4）：2.6.2 ----
+
+#[test]
+fn review_8_peer_credit_is_clamped_to_the_protocol_range() {
+    use aerlyn_wire::{FileAck, FileSendWindow, FileWindowConfig};
+
+    let config = FileWindowConfig::with_block(1 << 20, 1 << 20, 8).unwrap();
+    let mut send = FileSendWindow::new(config);
+    let _ = send.next_chunk();
+
+    // 65535 → 夹到 64。
+    send.on_ack(FileAck {
+        received_upto: 0,
+        credit: 65_535,
+    })
+    .unwrap();
+    assert_eq!(
+        send.peer_credit(),
+        MAX_FILE_CREDIT,
+        "评审 8：credit 必须夹到 64"
+    );
+
+    // 1 → 夹到 2。
+    send.on_ack(FileAck {
+        received_upto: 0,
+        credit: 1,
+    })
+    .unwrap();
+    assert_eq!(
+        send.peer_credit(),
+        MIN_FILE_CREDIT,
+        "评审 8：credit 1 按下限处理"
+    );
+
+    // 0 是合法的「暂停」。
+    send.on_ack(FileAck {
+        received_upto: 0,
+        credit: 0,
+    })
+    .unwrap();
+    assert_eq!(send.peer_credit(), 0, "评审 8：0 表示暂停，保持 0");
+    assert_eq!(send.available(), 0);
+
+    // 非块对齐的 received_upto 必须拒绝。
+    let config = FileWindowConfig::with_block(1 << 20, 1 << 20, 8).unwrap();
+    let mut send = FileSendWindow::new(config);
+    send.next_chunk();
+    send.next_chunk();
+    assert!(
+        send.on_ack(FileAck {
+            received_upto: 1000,
+            credit: 8,
+        })
+        .is_err(),
+        "评审 8：普通窗口也要校验块对齐"
+    );
+}
+
+#[test]
+fn review_9_audio_buffer_is_bounded_and_survives_absurd_pts() {
+    use aerlyn_wire::{AudioPacket, JitterBuffer, MAX_JITTER_PACKETS, MAX_PTS_SKEW_US};
+
+    let mut buffer = JitterBuffer::new(50);
+    for seq in 0..(MAX_JITTER_PACKETS as u32 + 100) {
+        buffer.push(
+            AudioPacket {
+                seq,
+                pts_us: u64::from(seq) * 10_000,
+                data: vec![0u8; 4],
+            },
+            u64::from(seq) * 10_000,
+        );
+    }
+    assert!(
+        buffer.len() <= MAX_JITTER_PACKETS,
+        "评审 9：抖动缓冲必须有上限，实际 {}",
+        buffer.len()
+    );
+
+    // 一条 u64::MAX 的 PTS 不得 panic，也不得把播放时间推到无穷。
+    let mut buffer = JitterBuffer::new(50);
+    buffer.push(
+        AudioPacket {
+            seq: 1,
+            pts_us: 0,
+            data: vec![1; 4],
+        },
+        0,
+    );
+    buffer.push(
+        AudioPacket {
+            seq: 2,
+            pts_us: u64::MAX,
+            data: vec![2; 4],
+        },
+        10_000,
+    );
+    // 相对首包的偏移被夹到 MAX_PTS_SKEW_US，因此过了这个上限就能播。
+    let far = 50_000 + MAX_PTS_SKEW_US + 1;
+    assert!(buffer.pop(far).is_some(), "畸形 PTS 不得把包永久卡在队头");
+}
+
+#[test]
+fn review_11_clock_baseline_ignores_outliers_and_can_reanchor() {
+    use aerlyn_wire::ClockBaseline;
+
+    let mut baseline = ClockBaseline::new();
+    // 正常三帧：本地比远端快 10 ms。
+    for i in 0..3 {
+        baseline.observe(1_000_000 + i * 10_000, i * 10_000, 0);
+    }
+    let good = baseline.baseline_us().unwrap();
+    // 一条极大的 ts_us 把 delta 拉到极负（旧实现会把基线永久拉过去）。
+    let delta = baseline.observe(1_000_000, u64::MAX / 2, 5_000);
+    assert!(delta < good, "返回值仍应是这条样本自己的 delta");
+    assert_eq!(
+        baseline.baseline_us().unwrap(),
+        good,
+        "评审 11：离群样本不得污染基线"
+    );
+    // 延迟读数不应被这条样本拉爆。
+    assert_eq!(baseline.latency_us(1_000_000, 0), Some(0));
+    // 显式重锚（§7.5）。
+    baseline.reanchor();
+    assert!(baseline.baseline_us().is_none());
+    baseline.observe(2_000_000, 0, 6_000);
+    assert_eq!(baseline.baseline_us(), Some(2_000_000));
+}
+
+#[test]
+fn review_12_channel_numbers_are_consistent_on_read_and_write() {
+    use aerlyn_wire::channel::{encode_frame, read_frame};
+    use aerlyn_wire::CH_VIDEO;
+
+    assert!(encode_frame(CH_VIDEO, 1, 0, b"x").is_ok());
+    assert!(
+        encode_frame(8, 1, 0, b"x").is_err(),
+        "评审 12：写端也不得接受 ch8"
+    );
+    assert!(encode_frame(0, 1, 0, b"x").is_err());
+
+    // 读端：构造一条 channel=8 的帧，必须被拒。
+    let mut buf = vec![8u8];
+    buf.extend_from_slice(&1u16.to_be_bytes());
+    buf.extend_from_slice(&0u16.to_be_bytes());
+    buf.extend_from_slice(&1u32.to_be_bytes());
+    buf.push(b'x');
+    use aerlyn_wire::MessageIo;
+    let (mut writer, mut reader) = aerlyn_wire::memory::pair();
+    writer.send(&buf).unwrap();
+    assert!(
+        read_frame(&mut reader).is_err(),
+        "评审 12：读端也必须拒绝 ch8"
+    );
+}
+
+#[test]
+fn review_12_zero_block_size_does_not_panic() {
+    use aerlyn_wire::{ClipWindowConfig, FileWindowConfig};
+
+    // 字段是 pub 的，字面量可以绕过 `with_block`。
+    let config = FileWindowConfig {
+        size: 1 << 20,
+        block_size: 0,
+        credit: 8,
+    };
+    assert!(
+        config.block_count() >= 1,
+        "评审 12：block_size=0 不得触发 div_ceil(0)"
+    );
+    let mut clip = ClipWindowConfig::new(1, 1024).unwrap();
+    clip.block_size = 0;
+    assert_eq!(clip.size, 1024);
 }

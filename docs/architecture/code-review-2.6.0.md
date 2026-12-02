@@ -147,7 +147,7 @@
 
 ## 修复状态（2026-12-02，2.6.1）
 
-P1 与 P2 已在 `2.6.1` 修复，P3/P4 按决定暂不修（转入 [已知问题](../known-issues.md)）。
+P1 与 P2 已在 `2.6.1` 修复；P3/P4 与附录项已在 `2.6.2` 修复。全量 12 条 + 附录项现已全部关闭。
 
 | 编号 | 状态 | 落点 | 回归测试 |
 |---|---|---|---|
@@ -159,7 +159,11 @@ P1 与 P2 已在 `2.6.1` 修复，P3/P4 按决定暂不修（转入 [已知问�
 | 6 | 已修 | `MAX_FILE_TASKS = 64`；`FileCancel` 需 `FILE_WRITE`；`FileOffer` 入口校验窗口参数；`FileAccept.resume_offset ≤ size`；`FileMeta.size ≤ MAX_FILE_BYTES` | `tests/review_fixes.rs::review_6_*` |
 | 7 | 已修 | 未绑 token 时 fail-closed；`now_ms == 0` 回退真实时钟；token 常量时间比较；`last_rejected` 可观测 | `tests/review_fixes.rs::review_7_*`、`machine::tests::channel_admission_and_session_events` |
 | 10 | 已修 | 接收端按 `div_ceil` 接受尾组、恢复短尾组；`tail_len` 与实际末片长度比对；XOR 尾组路径不再跳过短尾组 | `short_tail_group_is_protected_and_recovered`、`tail_len_must_match_the_actual_last_fragment` |
-| 8 / 9 / 11 / 12 / 附 | 未修 | 见 [已知问题](../known-issues.md) 的「2.6.0 评审遗留」 | — |
+| 8 | 已修（2.6.2） | `clamp_credit` 夹取 + 普通窗口块对齐校验 | `review_8_peer_credit_is_clamped_to_the_protocol_range` |
+| 9 | 已修（2.6.2） | `MAX_JITTER_PACKETS` 上限 + `saturating_add` + `MAX_PTS_SKEW_US` | `review_9_audio_buffer_is_bounded_and_survives_absurd_pts` |
+| 11 | 已修（2.6.2） | 离群样本不参与基线更新 + `reanchor()` | `review_11_clock_baseline_ignores_outliers_and_can_reanchor` |
+| 12 | 已修（2.6.2） | `close_before` 语义对齐 §9.3、`effective_block` 防除零、通道号判据统一 | `review_12_*` |
+| 附 | 已修（2.6.2） | `target_dir()` 支持环境变量覆盖与临时目录回退 | `compile_fail_check` |
 
 > 第 5 条的取舍：改**规范**而不是改代码。理由是代码的 `Retryable` 判定符合 §13 自己的类别定义（瞬时错误可重试），
 > 而改代码会在一个 patch 版本里静默改变线上的 `class` 字节与宿主重试行为。规范侧改动不产生任何运行时变化。

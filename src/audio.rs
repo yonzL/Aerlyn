@@ -232,6 +232,14 @@ impl JitterBuffer {
         }
         self.packets
             .insert(packet.seq, Entry { packet, arrival_us });
+        // 对端可以持续送不同 seq（每包 ≤ 64 KiB）；缓冲必须有上限（评审 9）。
+        while self.packets.len() > MAX_JITTER_PACKETS {
+            let Some(oldest) = self.packets.keys().next().copied() else {
+                break;
+            };
+            self.packets.remove(&oldest);
+            self.stats.dropped_late += 1;
+        }
     }
 
     /// 在 `now_us` 可播放的最小 seq 包；没有就返回 `None`。
@@ -242,7 +250,15 @@ impl JitterBuffer {
         let due_base = first_arrival + (self.target_ms as u64 * 1000);
 
         if let Some(entry) = self.packets.get(&next) {
-            let due = due_base + entry.packet.pts_us.saturating_sub(first_pts);
+            // `pts_us` 来自对端且无上限：普通加法会在 debug 溢出 panic、
+            // release 回绕成错误时序（评审 9）。同时给相对时间戳加一个合理上限，
+            // 避免单个畸形 PTS 把播放时间推到无限远。
+            let skew_us = entry
+                .packet
+                .pts_us
+                .saturating_sub(first_pts)
+                .min(MAX_PTS_SKEW_US);
+            let due = due_base.saturating_add(skew_us);
             if now_us >= due {
                 let entry = self.packets.remove(&next).unwrap();
                 self.next_seq = Some(next.wrapping_add(1));
@@ -351,6 +367,17 @@ impl AudioRed {
     }
 }
 
+/// 抖动缓冲里同时保留的最大包数。
+///
+/// 对端可以持续发送不同 `seq`，没有上限就是内存泄漏；512 包 ≈ 5.1 s 的音频
+/// （48 kHz / 10 ms / 2 ch / Opus 典型包），远大于任何合法的目标延迟。
+pub const MAX_JITTER_PACKETS: usize = 512;
+
+/// 单个包的 PTS 相对首包允许的最大偏移（5 分钟）。
+///
+/// 超过它说明时间戳不可信（错端/伪造），播放时间按这个上限算，而不是让
+/// `due` 撒到无穷远，把该包永久卡在队头。
+pub const MAX_PTS_SKEW_US: u64 = 300_000_000;
 #[cfg(test)]
 mod tests {
     use super::*;

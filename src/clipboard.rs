@@ -75,7 +75,11 @@ impl ClipBudget {
         self.in_flight.remove(&seq);
     }
 
-    /// 新的 `seq` 到来时释放所有更旧条目（新条目本身保留）。
+    /// 宿主的**超时/放弃**清理：释放所有比 `seq` 更旧的未完成条目。
+    ///
+    /// 这不是「新 `seq` 到来就释放旧条目」——评审 12 指出旧注释与 §9.3 相反。
+    /// 新 `ClipOffer` 并不释放旧传输（旧传输可能仍在途），只有 `ClipDone`、
+    /// 本方法（宿主超时）或会话结束才能释放。会话状态机不调用它。
     pub fn close_before(&mut self, seq: u32) {
         self.in_flight.retain(|existing, _| *existing >= seq);
     }
@@ -121,11 +125,11 @@ mod tests {
     }
 
     #[test]
-    fn newer_seq_releases_older_entries() {
+    fn host_timeout_cleanup_releases_older_entries() {
         let mut budget = ClipBudget::default();
         budget.open(1, 10).unwrap();
         budget.close_before(2);
-        assert!(budget.is_empty(), "旧条目被新 seq 取代后释放");
+        assert!(budget.is_empty(), "宿主超时清理时会释放更旧条目");
         budget.open(2, 20).unwrap();
         budget.close_before(2);
         assert_eq!(budget.used(), 20, "新条目本身保留");

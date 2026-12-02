@@ -1,15 +1,15 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.6.1（wire 400）
+title: Aerlyn Wire 协议规范 2.6.2（wire 400）
 status: active
-version: 2.6.1
+version: 2.6.2
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.6.1
+# Aerlyn Wire 协议规范 2.6.2
 
 Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.6.1 的完整线格式与状态机规范；2.6.1 是评审修复补丁（3 RTT 握手、FEC 校验片上界与恢复系数、恢复期权限门禁、文件/通道 token 硬化），wire 仍 `400`；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
@@ -617,7 +617,9 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 ### 7.5 时钟与 RTT 基线
 
 - `RttEstimator`：以采样最小值作基线，均值用 EWMA（α = 1/8）平滑；
-- `ClockBaseline`：以 `min(recv_time − pts)` 为基线，允许 1 ms/s 的时钟向上漂移（`MAX_ADJUST_US_PER_SEC = 1000`），超出即重锚；
+- `ClockBaseline`：以 `min(recv_time − pts)` 为基线，允许 1 ms/s 的时钟向上漂移（`MAX_ADJUST_US_PER_SEC = 1000`）；
+- **离群样本不得污染基线**：单条样本与当前基线的偏离超过 `OUTLIER_US`（5 s）时，该样本仍返回它自己的 `delta` 给调用方，但**不参与基线更新**，否则对端只要发一条极大的 `ts_us` 就能把后续所有延迟读数拉偏；
+- **重锚**：`reanchor()` 丢弃当前基线，下一次 `observe` 重新错；回退路径由宿主在重连/长时间空闲时调用；
 - 二者供抖动缓冲与超时判定使用，属于 engine 层，不入线格式。
 
 ---
@@ -656,6 +658,7 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 - **发送方必须采纳 `FileOffer.credit`** 作为初始在途额度；忽略它会在第一条 ack 后被固定窗口覆盖，自适应窗口失效；
 - 自适应算法（engine）：`bdp = 可用带宽 × max(RTT, 1 ms) / 8`，`block = clamp(bdp / 8, 64 KiB, 4 MiB)` 并按 4 KiB 对齐，`credit = clamp(ceil(bdp / block), 2, 64)`；
 - 接收方在每条 `FILE_ACK` 里回带当前 `credit`，发送方据此更新窗口；`credit = 0` 表示暂停发送直到下一次 ack。
+- **发送方必须夹取**：收到的 `credit` 为 `0` 时保持为 0（暂停），其余一律夹到 `2..=64`；`received_upto` 必须是块边界（或文件尾），否则回 `BadBlock`。对端不得单方面把背压改出协议区间（INV-5）。
 
 ### 8.4 位图与续传
 
@@ -718,6 +721,7 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 - 默认块 256 KiB（`DEFAULT_CLIP_BLOCK`），credit 4（`DEFAULT_CLIP_CREDIT`）；
 - **聚合预算 ≤ 64 MiB**：同一会话内所有未完成条目之和超限必须拒绝（`70` ClipboardTooLarge）；该预算按**跨消息累计**计算（`ClipBudget`），只由 `ClipDone`（或宿主超时）释放，新 `seq` 不释放旧条目；同时未完成条目最多 32 条；
 - `seq` 单调，接收方丢弃旧 `seq`；`ClipAck.received_upto` 语义同文件平面（连续前缀）；
+- **预算释放时机**：`ClipDone`、宿主超时（`ClipBudget::close_before`）或会话结束；`ClipOffer` 的新 `seq` 本身不释放旧条目（旧传输可能仍在途）。
 - **来源标记**（2.2.0，`FEATURE_CLIP_ORIGIN`）：`ClipOffer.origin` 为 `0` 未知 / `1` 本端用户 / `2` 对端注入。值为 `2` 的内容**不得**再回送给对端，否则两端会互相回环；未知来源按 1.x 行为处理（仍可回送）。
 
 ---
@@ -750,6 +754,8 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 - 平均到达间隔**连续超过 5 s**（`CLOCK_REANCHOR_IDLE_MS`）触发重锚：重置首包时间、首包 pts、下一 `seq`，抖动归零，目标延迟回 50 ms，计数 `clock_reanchors += 1`；
 - `clock_skew_ppm` 用最小二乘拟合到达时刻与 `pts_us` 的斜率，供长时间播放的漂移补偿；
 - 统计字段：`received / played / dropped_late / duplicates / recovered_red / target_ms / max_jitter_ms / playout_delay_ms / clock_reanchors / clock_skew_ppm`。
+- **缓冲有界**：同时保留的包数 ≤ `MAX_JITTER_PACKETS = 512`（≈ 5.1 s 音频），超出丢最旧并计入 `dropped_late`；
+- **PTS 上限**：单包相对首包的 PTS 偏移超过 `MAX_PTS_SKEW_US`（5 分钟）时按上限计算播放时间，并用 `saturating_add` 累加——既不让畸形时间戳把 `due` 撒到无穷远、把包永久卡在队头，也不让 debug 构建因加法溢出 panic。
 
 ---
 

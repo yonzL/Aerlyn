@@ -250,3 +250,12 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --offline
 |---|---|---|---|
 | AW-REQ-093 | 每组 RS 校验片数 `m` 由 `NetReport.loss_ppm` 算出：期望丢片 × 安全系数向上取整，夹在 1…4，再按 `m/G ≤ overhead_ppm` 封顶；带滞回与保持窗口，不得随丢包抖动逐帧切换。 | `src/redundancy.rs::parity_for`、`RedundancyController::observe` | `src/redundancy.rs` 6 个单测、`tests/redundancy_experiment.rs` |
 | AW-REQ-094 | 自适应冗余必须有可复现的恢复率/开销曲线：每个丢包档位恢复率不低于固定 1 片，高丢包档位有实质收益且开销不超预算。 | `tests/redundancy_experiment.rs`、`docs/architecture/fec-adaptive-redundancy.md` | `adaptive_redundancy_beats_fixed_one_shard_within_budget` |
+
+### 3.15 评审修复补丁（2.6.1 / 2.6.2）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-095 | 发送方必须把对端 `FileAck.credit` 夹到 `2..=64`，`0` 表示暂停；`received_upto` 必须是块边界或文件尾，否则 `BadBlock`。 | `src/transfer.rs::clamp_credit`、两个窗口的 `on_ack` | `tests/review_fixes.rs::review_8_*` |
+| AW-REQ-096 | 抖动缓冲同时保留 ≤ 512 包，超出丢最旧并计 `dropped_late`；PTS 偏移夹到 5 分钟且用 `saturating_add`，畸形时间戳不得 panic 或卡住队头。 | `src/audio.rs` | `tests/review_fixes.rs::review_9_*` |
+| AW-REQ-097 | `ClockBaseline` 忽略偏离基线超过 5 s 的离群样本（仍返回其 delta），并提供 `reanchor()`。 | `src/timing.rs` | `tests/review_fixes.rs::review_11_*` |
+| AW-REQ-098 | 平面通道号判据三处一致（1..=7）；`block_size = 0` 的窗口配置不得触发除零 panic。 | `src/channel.rs`、`src/transfer.rs::effective_block` | `tests/review_fixes.rs::review_12_*` |

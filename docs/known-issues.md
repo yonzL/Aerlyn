@@ -16,19 +16,18 @@
 5. **DATAGRAM 无重传**：视频 DATAGRAM 丢失由关键帧/FEC 恢复；文件仍走可靠流。
 6. **大帧分片上限**：可靠流 64 片，DATAGRAM 1024 片；超出必须由上层拆帧或拒绝。
 
-## 2.6.0 评审遗留（P3/P4，2.6.1 未修）
+## 2.6.0 评审遗留（P3/P4，已在 2.6.2 修复）
 
-来自 [`code-review-2.6.0.md`](architecture/code-review-2.6.0.md)。2.6.1 修了 P1+P2，下列条目仍然开着，**不要当成已修**：
+来自 [`code-review-2.6.0.md`](architecture/code-review-2.6.0.md)。下表保留「当初坏在哪」，
+**当前状态是已修**；明细与行号见评审页的「修复状态」一节。
 
-| 编号 | 问题 | 当前行为 | 触发与后果 |
+| 编号 | 问题 | 2.6.2 的修法 | 回归测试 |
 |---|---|---|---|
-| 8 | 文件 credit 直接采用对端声明 | `on_ack` 仍 `peer_credit = ack.credit`，未夹 `2..=64`；普通窗口也未校验 `received_upto` 块对齐 | 对端回 `credit=0/65535` 或非对齐偏移时，背压被单方面操纵（INV-5） |
-| 9 | 音频抖动缓冲无容量上限 | `JitterBuffer.packets` 无淘汰；`due` 仍用普通 `+` | 对端持续送不同 `seq` → 内存无界；`ts_us` 极大时 debug 溢出 panic |
-| 11 | 时钟基线可被单条时间戳污染 | `ClockBaseline::observe` 只下调基线、无下限保护、无重锚 API | 一条极大 `ts_us` 会把后续延迟读数永久拉偏（§7.5 要求重锚） |
-| 12 | 公开 API / 文档漂移 | `ClipBudget::close_before` 与 §9.3 语义冲突（machine 不调用）；`FileWindowConfig`/`ClipWindowConfig` 字段全 `pub`，`block_size=0` 会在 `div_ceil` panic；通道号判据三处不一致（写端只拒 ch0、`parse_frame` 1..=255、`read_incoming` 1..=7） | 误用时 panic 或静默丢帧，不会立即报错 |
-| 附 | `tests/compile_fail_check.rs` 硬编码 `target/compile-fail` | `target/` 不可写时以 `os error 5` 失败 | 环境敏感，与编译期检查无关 |
-
-修这些条目前先看评审页的原始描述与行号；修完同步更新评审页的状态列。
+| 8 | 文件 credit 直接采用对端声明 | `clamp_credit`：`0` 保持暂停，其余夹到 `2..=64`；普通窗口补块对齐校验 | `review_8_peer_credit_is_clamped_to_the_protocol_range` |
+| 9 | 音频抖动缓冲无上限、`due` 可溢出 | `MAX_JITTER_PACKETS = 512` + 丢最旧计 `dropped_late`；`saturating_add` + `MAX_PTS_SKEW_US` | `review_9_audio_buffer_is_bounded_and_survives_absurd_pts` |
+| 11 | 时钟基线可被单条时间戳污染 | 偏离基线超过 5 s 的样本不参与更新；新增 `reanchor()` | `review_11_clock_baseline_ignores_outliers_and_can_reanchor` |
+| 12 | 公开 API / 文档漂移 | `close_before` 改成「宿主超时清理」并与 §9.3 对齐；窗口算式走 `effective_block`（0 不再除零）；通道号三处统一 1..=7 | `review_12_*`（2 个） |
+| 附 | `compile_fail` 硬编码 target 目录 | 支持 `AERLYN_COMPILE_FAIL_TARGET_DIR` 覆盖；仓库目录不可写时回退系统临时目录 | `compile_fail_check` |
 
 ## 相关页面
 

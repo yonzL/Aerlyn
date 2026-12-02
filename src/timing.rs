@@ -65,9 +65,21 @@ pub struct ClockBaseline {
 
 impl ClockBaseline {
     pub const MAX_ADJUST_US_PER_SEC: i128 = 1_000;
+    /// 单条样本相对当前基线的最大偏离（5 s）。
+    ///
+    /// 超出的样本仍返回 `delta` 给调用方，但**不参与基线更新**：否则对端只
+    /// 要发一条极大的 `ts_us`，基线就被永久拉到极负，之后所有延迟读数失真
+    /// （评审 11）。
+    pub const OUTLIER_US: i128 = 5_000_000;
 
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 丢弃当前基线，下一次 `observe` 重新错。§7.5 要求的「超出即重错」。
+    pub fn reanchor(&mut self) {
+        self.baseline_us = None;
+        self.last_adjust_ms = 0;
     }
 
     /// Observe one input timestamp pair. `now_ms` is used only to rate-limit
@@ -80,6 +92,10 @@ impl ClockBaseline {
                 self.last_adjust_ms = now_ms;
             }
             Some(mut baseline) => {
+                if (delta - baseline).abs() > Self::OUTLIER_US {
+                    // 离群样本：不更新基线、不推进调整时钟。
+                    return delta;
+                }
                 if delta < baseline {
                     baseline = delta;
                     self.last_adjust_ms = now_ms;

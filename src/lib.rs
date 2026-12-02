@@ -7,7 +7,7 @@
 //!
 //! 本 crate 只做纯逻辑（无 IO、无编码器依赖）；真实 QUIC/TCP 由 `opsdesk-net` 实现。
 
-/// Wire version carried in the handshake (1.2.x line).
+/// Wire version carried in the handshake (the `4xx` line; `400` since 1.0.0).
 pub const PROTO_VERSION: u32 = 400;
 /// Primary ALPN.
 pub const ALPN: &str = "aerlyn/4";
@@ -59,7 +59,8 @@ pub use adaptive::{
 };
 pub use audio::{
     AudioPacket, AudioRed, JitterBuffer, JitterStats, AUDIO_FRAME_MS, AUDIO_RATE,
-    DEFAULT_TARGET_MS, MAX_RED_PACKETS, MAX_RED_PAYLOAD, MAX_TARGET_MS, MIN_TARGET_MS,
+    DEFAULT_TARGET_MS, MAX_JITTER_PACKETS, MAX_PTS_SKEW_US, MAX_RED_PACKETS, MAX_RED_PAYLOAD,
+    MAX_TARGET_MS, MIN_TARGET_MS,
 };
 pub use capabilities::{CodecAbility, PreferCodec, SupportedDecoding, SupportedEncoding};
 pub use caps::{
@@ -149,7 +150,7 @@ pub use transfer::{
     FileSendWindow, FileSparseRecvWindow, FileSparseSendWindow, FileWindowConfig, TransferError,
     DEFAULT_CLIP_BLOCK, DEFAULT_CLIP_CREDIT, DEFAULT_FILE_BLOCK, DEFAULT_FILE_CREDIT,
     MAX_CLIP_BYTES, MAX_FILE_BITMAP_BYTES, MAX_FILE_BLOCK, MAX_FILE_BLOCKS, MAX_FILE_BYTES,
-    MIN_FILE_BLOCK,
+    MAX_FILE_CREDIT, MIN_FILE_BLOCK, MIN_FILE_CREDIT,
 };
 pub use transport::MessageIo;
 pub use video_datagram::{
