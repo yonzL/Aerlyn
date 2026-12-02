@@ -415,6 +415,7 @@ fn data_plane_registry_matches_spec() {
         (2, type_id::video::STREAM_HELLO),
         (2, type_id::video::VIDEO_FRAME),
         (2, type_id::video::STREAM_END),
+        (2, type_id::video::FRAME_TAIL),
         (3, type_id::file::FILE_CHUNK),
         (3, type_id::file::FILE_ACK),
         (3, type_id::file::FILE_END),
@@ -473,13 +474,14 @@ fn data_plane_registry_matches_spec() {
     );
     assert_eq!(
         documented.len(),
-        21,
-        "附录 A 应恰好 21 个平面 type（含 CURSOR_STATE）；新增 type 必须同步这里与线格式常量"
+        22,
+        "附录 A 应恰好 22 个平面 type（含 CURSOR_STATE 与 FRAME_TAIL）；新增 type 必须同步这里与线格式常量"
     );
 
     assert_eq!(StreamHello::LEN, 14);
     assert_eq!(MEDIA_HEADER_LEN, 36);
     assert_eq!(StreamEnd::LEN, 1);
+    assert_eq!(aerlyn_wire::FrameTail::LEN, 6);
     assert_eq!(FileChunkHeader { offset: 0 }.encode().len(), 8);
     assert_eq!(
         FileAck {
@@ -626,6 +628,11 @@ fn requirements_doc_covers_all_ids_and_key_constants() {
         "AW-REQ-078",
         "AW-REQ-079",
         "AW-REQ-080",
+        "AW-REQ-081",
+        "AW-REQ-082",
+        "AW-REQ-083",
+        "AW-REQ-084",
+        "AW-REQ-085",
         "INV-01",
         "INV-02",
         "INV-03",

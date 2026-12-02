@@ -25,6 +25,7 @@ pub mod control;
 pub mod data;
 pub mod error;
 pub mod ext;
+pub mod fec;
 pub mod fragment;
 pub mod handshake;
 pub mod idempotency;
@@ -61,10 +62,11 @@ pub use audio::{
 pub use capabilities::{CodecAbility, PreferCodec, SupportedDecoding, SupportedEncoding};
 pub use caps::{
     bit_for, from_bits as video_caps_from_bits, FeatureCaps, VideoCaps, FEATURE_BANDWIDTH,
-    FEATURE_CLIP_ORIGIN, FEATURE_DISPLAY_MODES, FEATURE_FILE_BROWSER, FEATURE_FILE_CLIPBOARD,
-    FEATURE_FPS15, FEATURE_IME_INPUT, FEATURE_KEYBOARD_LAYOUT, FEATURE_PEN_INPUT, FEATURE_PREVIEW,
-    FEATURE_PRIVACY, FEATURE_REF_INVALIDATION, FEATURE_RESOLUTION_PREF, FEATURE_SEMANTIC_CURSOR,
-    FEATURE_TEXT_INPUT, VIDEO_AV1, VIDEO_H264, VIDEO_H265, VIDEO_RAW, VIDEO_VP8, VIDEO_VP9,
+    FEATURE_CLIP_ORIGIN, FEATURE_DISPLAY_MODES, FEATURE_FEC_RS, FEATURE_FEC_TAIL,
+    FEATURE_FILE_BROWSER, FEATURE_FILE_CLIPBOARD, FEATURE_FPS15, FEATURE_IME_INPUT,
+    FEATURE_KEYBOARD_LAYOUT, FEATURE_PEN_INPUT, FEATURE_PREVIEW, FEATURE_PRIVACY,
+    FEATURE_REF_INVALIDATION, FEATURE_RESOLUTION_PREF, FEATURE_SEMANTIC_CURSOR, FEATURE_TEXT_INPUT,
+    VIDEO_AV1, VIDEO_H264, VIDEO_H265, VIDEO_RAW, VIDEO_VP8, VIDEO_VP9,
 };
 pub use channel::{
     Frame, CH_AUDIO, CH_CLIPBOARD, CH_CONTROL, CH_CURSOR, CH_FEEDBACK, CH_FILE, CH_INPUT, CH_VIDEO,
@@ -82,6 +84,7 @@ pub use data::{
 };
 pub use error::{ErrorClass, ErrorCode, ErrorInfo};
 pub use ext::{ExtError, Extension, Extensions, MAX_EXTENSIONS, MAX_EXT_BYTES};
+pub use fec::{FecError, FecRs, GF_POLY, MAX_RS_DATA, MAX_RS_PARITY};
 pub use fragment::{
     fragment_video, FragmentError, ReassembledFrame, SliceRecovery, VideoReassembler,
     FRAGMENT_BYTES, MAX_FRAGMENTED_FRAME_BYTES, MAX_FRAGMENTS, SLICE_RECOVERY_MS,
@@ -115,6 +118,7 @@ pub use permission::{
     PermissionSet, PermissionState, RateLimitPolicy, RateLimiter, RejectedAction, SessionRole,
     MAX_AUDIT_EVENTS,
 };
+pub use plane::FrameTail;
 pub use plane::*;
 pub use plane_message::{PlaneMessage, PlaneMessageError};
 pub use privacy::PrivacyTracker;
@@ -139,9 +143,11 @@ pub use transfer::{
 pub use transport::MessageIo;
 pub use video_datagram::{
     fragment_video as fragment_video_datagram, fragment_video_fec as fragment_video_fec_datagram,
-    VideoDatagram, VideoDatagramError, VideoDatagramFrame, VideoDatagramHeader,
-    VideoDatagramReassembler, MAX_PENDING_DATAGRAM_FRAMES, MAX_VIDEO_FRAGMENTS,
-    VIDEO_DATAGRAM_HEADER, VIDEO_DATAGRAM_KEY, VIDEO_DATAGRAM_MTU, VIDEO_DATAGRAM_PAYLOAD,
+    fragment_video_fec_policy, FecPolicy, VideoDatagram, VideoDatagramError, VideoDatagramFrame,
+    VideoDatagramHeader, VideoDatagramReassembler, MAX_PENDING_DATAGRAM_FRAMES,
+    MAX_RS_PARITY_PER_GROUP, MAX_VIDEO_FRAGMENTS, VIDEO_DATAGRAM_HEADER, VIDEO_DATAGRAM_KEY,
+    VIDEO_DATAGRAM_MTU, VIDEO_DATAGRAM_PARITY_INDEX_SHIFT, VIDEO_DATAGRAM_PAYLOAD,
+    VIDEO_DATAGRAM_RS_PARITY,
 };
 pub use viewer::{
     allocate as allocate_viewer_budget, preview_size, BudgetAllocation, BudgetPolicy,

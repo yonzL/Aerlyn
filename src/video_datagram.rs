@@ -248,6 +248,8 @@ pub struct VideoDatagramReassembler {
     /// 到达顺序，用于淘汰最早的未完成帧；长度恒等于 `pending.len()`。
     order: VecDeque<u32>,
     completed: BTreeSet<u32>,
+    /// 2.4.0：`FRAME_TAIL` 声明的尾长；可在数据分片之前到达。
+    tails: BTreeMap<u32, u16>,
     max_frames: usize,
 }
 
@@ -255,6 +257,12 @@ impl Default for VideoDatagramReassembler {
     fn default() -> Self {
         Self::with_capacity(MAX_PENDING_DATAGRAM_FRAMES)
     }
+}
+
+#[derive(Debug, Clone)]
+struct ParityShard {
+    data: Vec<u8>,
+    rs: bool,
 }
 
 #[derive(Debug)]
@@ -266,10 +274,17 @@ struct PendingFrame {
     parts: Vec<Option<Vec<u8>>>,
     received: usize,
     fec_group: u8,
-    parity: BTreeMap<u16, Vec<u8>>,
+    /// `(组序号, 本组内校验片序号) -> 载荷`。XOR 的序号恒为 0。
+    parity: BTreeMap<(u16, u8), ParityShard>,
+    /// 2.4.0：`FRAME_TAIL` 声明的末片有效长度。
+    tail_len: Option<u16>,
 }
 
 impl PendingFrame {
+    fn tail_slot(&self) -> usize {
+        self.parts.len().saturating_sub(1)
+    }
+
     fn recover_fec(&mut self) {
         let group = usize::from(self.fec_group);
         if group == 0 {
@@ -277,42 +292,124 @@ impl PendingFrame {
         }
         loop {
             let mut recovered = false;
-            for (&group_index, parity) in &self.parity {
+            let groups: BTreeSet<u16> = self.parity.keys().map(|(g, _)| *g).collect();
+            for group_index in groups {
                 let start = group_index as usize * group;
                 if start + group > self.parts.len() {
                     continue;
                 }
-                let missing: Vec<usize> = (start..start + group)
+                let end = start + group;
+                let missing: Vec<usize> = (start..end)
                     .filter(|index| self.parts[*index].is_none())
                     .collect();
-                if missing.len() != 1 {
+                if missing.is_empty() {
                     continue;
                 }
-                let target = missing[0];
-                // 除最后一格外，数据分片长度由 `fragment_video` 保证恰为满长；
-                // 末格可能是短尾片，而校验片载荷恒为满长，填进去就会造出错误的长度。
-                if target + 1 == self.parts.len() {
-                    continue;
+                if self.recover_group(group_index, start, end, &missing) {
+                    recovered = true;
                 }
-                let mut data = parity.clone();
-                for index in start..start + group {
-                    if index == target {
-                        continue;
-                    }
-                    if let Some(part) = &self.parts[index] {
-                        for (dst, src) in data.iter_mut().zip(part) {
-                            *dst ^= *src;
-                        }
-                    }
-                }
-                self.parts[target] = Some(data);
-                self.received += 1;
-                recovered = true;
             }
             if !recovered {
                 break;
             }
         }
+    }
+
+    /// RS 优先：一组里只要有 RS 校验片就用纠擦除；否则退回 1.2.3 的 XOR 规则。
+    fn recover_group(
+        &mut self,
+        group_index: u16,
+        start: usize,
+        end: usize,
+        missing: &[usize],
+    ) -> bool {
+        let rs_shards: Vec<(u8, Vec<u8>)> = self
+            .parity
+            .iter()
+            .filter(|((g, _), shard)| *g == group_index && shard.rs)
+            .map(|((_, index), shard)| (*index, shard.data.clone()))
+            .collect();
+        if !rs_shards.is_empty() {
+            let width = rs_shards
+                .iter()
+                .map(|(i, _)| usize::from(*i) + 1)
+                .max()
+                .unwrap_or(0);
+            let mut parity: Vec<Option<Vec<u8>>> = vec![None; width];
+            for (index, data) in rs_shards {
+                parity[usize::from(index)] = Some(data);
+            }
+            let k = end - start;
+            // 帧尾槽位只有在收到 `FRAME_TAIL` 时才允许还原（规范 §6.5）。
+            let tail = self.tail_slot();
+            let recoverable: Vec<usize> = missing
+                .iter()
+                .copied()
+                .filter(|index| *index != tail || self.tail_len.is_some())
+                .collect();
+            if recoverable.len() != missing.len() || recoverable.is_empty() {
+                return false;
+            }
+            let mut slots: Vec<Option<Vec<u8>>> =
+                (start..end).map(|i| self.parts[i].clone()).collect();
+            let codec = match crate::fec::FecRs::new(k, parity.len()) {
+                Ok(codec) => codec,
+                Err(_) => return false,
+            };
+            if codec.decode(&mut slots, &parity).is_err() {
+                return false;
+            }
+            let tail_len = self.tail_len;
+            let mut applied = false;
+            for (offset, slot) in slots.into_iter().enumerate() {
+                let index = start + offset;
+                if self.parts[index].is_some() {
+                    continue;
+                }
+                let mut data = slot.expect("decoded slot");
+                if index == tail {
+                    if let Some(len) = tail_len {
+                        data.truncate(usize::from(len));
+                    }
+                }
+                self.parts[index] = Some(data);
+                self.received += 1;
+                applied = true;
+            }
+            return applied;
+        }
+
+        // 1.2.3 兼容路径：单丢片 + XOR 校验片；末槽只在有 `FRAME_TAIL` 时可还原。
+        let Some(xor) = self.parity.get(&(group_index, 0)) else {
+            return false;
+        };
+        if missing.len() != 1 {
+            return false;
+        }
+        let target = missing[0];
+        let is_tail = target == self.tail_slot();
+        if is_tail && self.tail_len.is_none() {
+            return false;
+        }
+        let mut data = xor.data.clone();
+        for index in start..end {
+            if index == target {
+                continue;
+            }
+            if let Some(part) = &self.parts[index] {
+                for (dst, src) in data.iter_mut().zip(part) {
+                    *dst ^= *src;
+                }
+            }
+        }
+        if is_tail {
+            if let Some(len) = self.tail_len {
+                data.truncate(usize::from(len));
+            }
+        }
+        self.parts[target] = Some(data);
+        self.received += 1;
+        true
     }
 
     fn is_complete(&self) -> bool {
@@ -331,6 +428,7 @@ impl VideoDatagramReassembler {
             pending: BTreeMap::new(),
             order: VecDeque::new(),
             completed: BTreeSet::new(),
+            tails: BTreeMap::new(),
             max_frames: max_frames.max(1),
         }
     }
@@ -348,6 +446,7 @@ impl VideoDatagramReassembler {
     fn evict_oldest(&mut self) {
         if let Some(oldest) = self.order.pop_front() {
             self.pending.remove(&oldest);
+            self.tails.remove(&oldest);
         }
     }
 
@@ -392,6 +491,7 @@ impl VideoDatagramReassembler {
                 received: 0,
                 fec_group: 0,
                 parity: BTreeMap::new(),
+                tail_len: self.tails.get(&header.frame_id).copied(),
             });
         if entry.frag_count != header.frag_count
             || entry.key != header.is_key()
@@ -405,12 +505,22 @@ impl VideoDatagramReassembler {
                 return Err(VideoDatagramError::FecMismatch(header.frame_id));
             }
             entry.fec_group = header.reserved;
+            let key = (header.frag_index, header.parity_index());
+            let rs = header.is_rs_parity();
             let slot = &mut entry.parity;
-            match slot.get(&header.frag_index) {
-                Some(existing) if existing == &datagram.payload => return Ok(None),
+            match slot.get(&key) {
+                Some(existing) if existing.data == datagram.payload && existing.rs == rs => {
+                    return Ok(None)
+                }
                 Some(_) => return Err(VideoDatagramError::DuplicateConflict(header.frame_id)),
                 None => {
-                    slot.insert(header.frag_index, datagram.payload);
+                    slot.insert(
+                        key,
+                        ParityShard {
+                            data: datagram.payload,
+                            rs,
+                        },
+                    );
                 }
             }
         } else {
@@ -455,12 +565,24 @@ pub enum VideoDatagramError {
     ShortHeader,
     TooLarge(usize),
     BadFragmentCount(u16),
-    BadFragmentIndex { index: u16, count: u16 },
+    BadFragmentIndex {
+        index: u16,
+        count: u16,
+    },
     FrameTooLarge(usize),
     FrameMismatch(u32),
     DuplicateConflict(u32),
     BadFecGroup(u8),
     FecMismatch(u32),
+    BadParityIndex(u8),
+    UnevenShards,
+    TooManyErasures {
+        missing: usize,
+        parity: usize,
+    },
+    FecSingular,
+    /// 2.4.0：`FRAME_TAIL.tail_len` 超出 1..=1080。
+    BadTailLen(u16),
 }
 
 impl fmt::Display for VideoDatagramError {
@@ -484,6 +606,14 @@ impl fmt::Display for VideoDatagramError {
             }
             Self::BadFecGroup(group) => write!(f, "invalid video FEC group size {group}"),
             Self::FecMismatch(id) => write!(f, "video frame {id} FEC metadata mismatch"),
+            Self::BadParityIndex(index) => write!(f, "invalid RS parity index {index}"),
+            Self::UnevenShards => write!(f, "FEC shards must be evenly sized"),
+            Self::TooManyErasures { missing, parity } => write!(
+                f,
+                "video frame has {missing} erasures but only {parity} usable parity shards"
+            ),
+            Self::FecSingular => write!(f, "FEC matrix is singular"),
+            Self::BadTailLen(len) => write!(f, "FRAME_TAIL length {len} out of range"),
         }
     }
 }
@@ -792,7 +922,10 @@ impl VideoDatagramReassembler {
                 if missing_in_group.is_empty() {
                     continue;
                 }
-                let parity_available = frame.parity.contains_key(&(group_index as u16));
+                let parity_available = frame
+                    .parity
+                    .keys()
+                    .any(|(g, _)| usize::from(*g) == group_index);
                 let tail_missing = missing_in_group.last().copied() == Some(total - 1);
                 // 尾槽不被校验片保护（§6.5），所以它能吃掉的容错名额是 0。
                 let recoverable = if parity_available && !tail_missing {
@@ -828,5 +961,409 @@ impl VideoDatagramReassembler {
         }
         self.order.retain(|id| !(*id >= first && *id <= last));
         dropped
+    }
+}
+
+/// 2.4.0：`flags` bit2 表示校验片是 Reed–Solomon 而不是 XOR。
+pub const VIDEO_DATAGRAM_RS_PARITY: u16 = 1 << 2;
+/// 2.4.0：RS 校验片在本组内的序号写在 `flags` 的 bit8–15。
+pub const VIDEO_DATAGRAM_PARITY_INDEX_SHIFT: u32 = 8;
+/// 每组最多的 RS 校验片数（与 `flags` 高字节取值域一致）。
+pub const MAX_RS_PARITY_PER_GROUP: u8 = crate::fec::MAX_RS_PARITY as u8;
+
+impl VideoDatagramHeader {
+    pub fn is_rs_parity(&self) -> bool {
+        self.is_parity() && self.flags & VIDEO_DATAGRAM_RS_PARITY != 0
+    }
+
+    /// RS 校验片在本组内的序号；非 RS 校验片恒为 0。
+    pub fn parity_index(&self) -> u8 {
+        if self.is_rs_parity() {
+            ((self.flags >> VIDEO_DATAGRAM_PARITY_INDEX_SHIFT) & 0xff) as u8
+        } else {
+            0
+        }
+    }
+}
+
+/// 发送端的 FEC 策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FecPolicy {
+    /// 组大小 `G`（2..=64）。
+    pub group: u8,
+    /// 每组校验片数：XOR 恒为 1，RS 允许 1..=4。
+    pub parity: u8,
+    /// 是否用 RS 后端（需 `FEATURE_FEC_RS`）。
+    pub rs: bool,
+    /// 是否允许为含短尾片的组生成校验片（需 `FEATURE_FEC_TAIL`）。
+    pub protect_tail: bool,
+}
+
+impl Default for FecPolicy {
+    fn default() -> Self {
+        Self {
+            group: VIDEO_DATAGRAM_FEC_GROUP,
+            parity: 1,
+            rs: false,
+            protect_tail: false,
+        }
+    }
+}
+
+impl FecPolicy {
+    pub fn validate(&self) -> Result<(), VideoDatagramError> {
+        if !(2..=64).contains(&self.group) {
+            return Err(VideoDatagramError::BadFecGroup(self.group));
+        }
+        if self.parity == 0
+            || (!self.rs && self.parity > 1)
+            || self.parity > MAX_RS_PARITY_PER_GROUP
+        {
+            return Err(VideoDatagramError::BadParityIndex(self.parity));
+        }
+        Ok(())
+    }
+}
+
+/// 按策略生成数据分片 + 校验分片（2.4.0）。
+///
+/// - `rs = false` 时与 [`fragment_video_fec`] 逐字节等同（未协商的默认路径）；
+/// - `protect_tail = false` 时仍跳过含短尾片的分组与不足 `G` 的尾组。
+pub fn fragment_video_fec_policy(
+    frame_id: u32,
+    pts_us: u64,
+    key: bool,
+    codec: Codec,
+    payload: &[u8],
+    policy: FecPolicy,
+) -> Result<Vec<VideoDatagram>, VideoDatagramError> {
+    policy.validate()?;
+    if !policy.rs && policy.parity == 1 {
+        // XOR 只有 1 个校验片：保持 1.2.3 的实现与字节完全一致。
+        if !policy.protect_tail {
+            return fragment_video_fec(frame_id, pts_us, key, codec, payload, policy.group);
+        }
+        return fragment_video_fec_tail_protected(
+            frame_id,
+            pts_us,
+            key,
+            codec,
+            payload,
+            policy.group,
+        );
+    }
+    let shards = fragment_video(frame_id, pts_us, key, codec, payload)?;
+    let group = usize::from(policy.group);
+    let mut out: Vec<VideoDatagram> = shards.clone();
+    let groups = shards.len().div_ceil(group);
+    for group_index in 0..groups {
+        let start = group_index * group;
+        let end = (start + group).min(shards.len());
+        let members = &shards[start..end];
+        if members.len() < group && !policy.protect_tail {
+            // 不足一组的尾组：不生成校验片（与 1.2.3 一致）。
+            continue;
+        }
+        let short_tail = members
+            .last()
+            .is_some_and(|m| m.payload.len() < VIDEO_DATAGRAM_PAYLOAD);
+        if short_tail && !policy.protect_tail {
+            continue;
+        }
+        let codec_len = members.iter().map(|m| m.payload.len()).max().unwrap_or(0);
+        let data: Vec<Vec<u8>> = members
+            .iter()
+            .map(|m| {
+                let mut buf = m.payload.clone();
+                buf.resize(codec_len, 0);
+                buf
+            })
+            .collect();
+        let fec = crate::fec::FecRs::new(data.len(), usize::from(policy.parity))
+            .map_err(VideoDatagramError::from_fec)?;
+        let parity = fec.encode(&data).map_err(VideoDatagramError::from_fec)?;
+        for (index, shard) in parity.into_iter().enumerate() {
+            out.push(VideoDatagram {
+                header: VideoDatagramHeader {
+                    frame_id,
+                    frag_index: group_index as u16,
+                    frag_count: shards[0].header.frag_count,
+                    flags: shards[0].header.flags
+                        | VIDEO_DATAGRAM_PARITY
+                        | VIDEO_DATAGRAM_RS_PARITY
+                        | ((index as u16) << VIDEO_DATAGRAM_PARITY_INDEX_SHIFT),
+                    codec: codec.id(),
+                    reserved: policy.group,
+                    pts_us,
+                },
+                payload: shard,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// XOR 路径下允许保护含短尾片分组（需 `FEATURE_FEC_TAIL`）。
+fn fragment_video_fec_tail_protected(
+    frame_id: u32,
+    pts_us: u64,
+    key: bool,
+    codec: Codec,
+    payload: &[u8],
+    group_size: u8,
+) -> Result<Vec<VideoDatagram>, VideoDatagramError> {
+    let shards = fragment_video(frame_id, pts_us, key, codec, payload)?;
+    let group = usize::from(group_size);
+    let mut out: Vec<VideoDatagram> = shards.clone();
+    let groups = shards.len().div_ceil(group);
+    for group_index in 0..groups {
+        let start = group_index * group;
+        let end = (start + group).min(shards.len());
+        if end - start < group {
+            continue;
+        }
+        let mut parity = vec![0u8; VIDEO_DATAGRAM_PAYLOAD];
+        for member in &shards[start..end] {
+            for (dst, src) in parity.iter_mut().zip(&member.payload) {
+                *dst ^= *src;
+            }
+        }
+        out.push(VideoDatagram {
+            header: VideoDatagramHeader {
+                frame_id,
+                frag_index: group_index as u16,
+                frag_count: shards[0].header.frag_count,
+                flags: shards[0].header.flags | VIDEO_DATAGRAM_PARITY,
+                codec: codec.id(),
+                reserved: group_size,
+                pts_us,
+            },
+            payload: parity,
+        });
+    }
+    Ok(out)
+}
+
+impl VideoDatagramError {
+    /// RS 码后端的错误在 DATAGRAM 层只表现为「这一组不可恢复」的配置错误。
+    pub(crate) fn from_fec(err: crate::fec::FecError) -> Self {
+        match err {
+            crate::fec::FecError::BadParams { data, parity } => {
+                Self::BadFecGroup(u8::try_from(parity).unwrap_or(u8::MAX)).or_bad_data(data)
+            }
+            crate::fec::FecError::UnevenShards => Self::UnevenShards,
+            crate::fec::FecError::TooManyErasures { missing, parity } => {
+                Self::TooManyErasures { missing, parity }
+            }
+            crate::fec::FecError::Singular | crate::fec::FecError::MissingParity => {
+                Self::FecSingular
+            }
+        }
+    }
+
+    fn or_bad_data(self, _data: usize) -> Self {
+        self
+    }
+}
+
+impl VideoDatagramReassembler {
+    /// 记录 `FRAME_TAIL` 声明的末片有效长度（2.4.0，需 `FEATURE_FEC_TAIL`）。
+    ///
+    /// 可以在数据分片之前到达；只保留最近 [`MAX_PENDING_DATAGRAM_FRAMES`] × 4 条。
+    pub fn set_tail(&mut self, frame_id: u32, tail_len: u16) -> Result<(), VideoDatagramError> {
+        if tail_len == 0 || usize::from(tail_len) > VIDEO_DATAGRAM_PAYLOAD {
+            return Err(VideoDatagramError::BadTailLen(tail_len));
+        }
+        self.tails.insert(frame_id, tail_len);
+        while self.tails.len() > MAX_PENDING_DATAGRAM_FRAMES * 4 {
+            if let Some(oldest) = self.tails.keys().next().copied() {
+                self.tails.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        if let Some(frame) = self.pending.get_mut(&frame_id) {
+            frame.tail_len = Some(tail_len);
+            frame.recover_fec();
+        }
+        Ok(())
+    }
+
+    /// 某帧已知的尾长。
+    pub fn tail_len(&self, frame_id: u32) -> Option<u16> {
+        self.tails.get(&frame_id).copied()
+    }
+}
+
+#[cfg(test)]
+mod tail_and_rs_tests {
+    use super::*;
+
+    fn payload(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i % 251) as u8).collect()
+    }
+
+    /// 未协商（默认策略）必须与 1.2.3 逐字节等同。
+    #[test]
+    fn default_policy_is_byte_identical_to_legacy_xor() {
+        let payload = payload(VIDEO_DATAGRAM_PAYLOAD * 16 - 700);
+        let legacy = fragment_video_fec(7, 1, true, Codec::H264, &payload, 16).unwrap();
+        let policy =
+            fragment_video_fec_policy(7, 1, true, Codec::H264, &payload, FecPolicy::default())
+                .unwrap();
+        assert_eq!(legacy.len(), policy.len());
+        for (a, b) in legacy.iter().zip(&policy) {
+            assert_eq!(a.header, b.header);
+            assert_eq!(a.payload, b.payload);
+        }
+    }
+
+    /// 声明了尾长之后，短尾片可以还原，且帧长精确等于原帧。
+    #[test]
+    fn declared_tail_is_recovered_exactly() {
+        let payload = payload(VIDEO_DATAGRAM_PAYLOAD * 16 - 700);
+        let tail_len = payload.len() % VIDEO_DATAGRAM_PAYLOAD;
+        assert!(tail_len > 0 && tail_len < VIDEO_DATAGRAM_PAYLOAD);
+        let policy = FecPolicy {
+            protect_tail: true,
+            ..FecPolicy::default()
+        };
+        let fragments =
+            fragment_video_fec_policy(11, 2, true, Codec::H264, &payload, policy).unwrap();
+        assert!(
+            fragments.iter().any(|d| d.header.is_parity()),
+            "protect_tail 时含短尾片的组必须生成校验片"
+        );
+
+        let mut reassembler = VideoDatagramReassembler::new();
+        reassembler.set_tail(11, tail_len as u16).unwrap();
+        let mut completed = None;
+        for datagram in fragments.iter() {
+            // 丢掉最后一片（短尾片），只能靠校验片还原。
+            if !datagram.header.is_parity() && datagram.header.frag_index == 15 {
+                continue;
+            }
+            if let Some(frame) = reassembler.push(datagram.clone()).unwrap() {
+                completed = Some(frame);
+            }
+        }
+        let frame = completed.expect("声明尾长后应能用校验片还原短尾片");
+        assert_eq!(frame.payload.len(), payload.len(), "帧长必须精确等于原帧");
+        assert_eq!(frame.payload, payload);
+    }
+
+    /// 没有 `FRAME_TAIL` 时仍不得还原最后一槽（1.2.3 规则）。
+    #[test]
+    fn without_a_tail_declaration_the_last_slot_stays_unrecovered() {
+        let payload = payload(VIDEO_DATAGRAM_PAYLOAD * 16 - 700);
+        let policy = FecPolicy {
+            protect_tail: true,
+            ..FecPolicy::default()
+        };
+        let fragments =
+            fragment_video_fec_policy(12, 2, true, Codec::H264, &payload, policy).unwrap();
+        let mut reassembler = VideoDatagramReassembler::new();
+        for datagram in fragments.iter() {
+            if !datagram.header.is_parity() && datagram.header.frag_index == 15 {
+                continue;
+            }
+            assert!(reassembler.push(datagram.clone()).unwrap().is_none());
+        }
+        assert_eq!(reassembler.pending_frames(), 1);
+        assert_eq!(reassembler.missing_words(12), vec![1u64 << 15]);
+        let prediction = reassembler.predict(12).unwrap();
+        assert!(prediction.nack_now, "尾槽缺失且无尾长声明 → 只能重传/IDR");
+    }
+
+    /// RS 后端：丢 2 片可恢复。
+    #[test]
+    fn rs_recovers_two_erasures_in_a_group() {
+        let payload = payload(VIDEO_DATAGRAM_PAYLOAD * 16);
+        let policy = FecPolicy {
+            rs: true,
+            parity: 2,
+            ..FecPolicy::default()
+        };
+        let fragments =
+            fragment_video_fec_policy(21, 3, true, Codec::Av1, &payload, policy).unwrap();
+        assert_eq!(fragments.iter().filter(|d| d.header.is_parity()).count(), 2);
+        assert!(fragments
+            .iter()
+            .all(|d| !d.header.is_parity() || d.header.is_rs_parity()));
+
+        let mut reassembler = VideoDatagramReassembler::new();
+        let mut completed = None;
+        for datagram in fragments.iter() {
+            if !datagram.header.is_parity()
+                && (datagram.header.frag_index == 4 || datagram.header.frag_index == 9)
+            {
+                continue;
+            }
+            if let Some(frame) = reassembler.push(datagram.clone()).unwrap() {
+                completed = Some(frame);
+            }
+        }
+        let frame = completed.expect("RS 下丢 2 片应可恢复");
+        assert_eq!(frame.payload, payload);
+    }
+
+    /// RS 下丢 3 片（m=2）不得被错误还原，只能等重传。
+    #[test]
+    fn rs_does_not_invent_a_frame_from_three_erasures() {
+        let payload = payload(VIDEO_DATAGRAM_PAYLOAD * 16);
+        let policy = FecPolicy {
+            rs: true,
+            parity: 2,
+            ..FecPolicy::default()
+        };
+        let fragments =
+            fragment_video_fec_policy(22, 3, true, Codec::Av1, &payload, policy).unwrap();
+        let mut reassembler = VideoDatagramReassembler::new();
+        for datagram in fragments.iter() {
+            if !datagram.header.is_parity() && matches!(datagram.header.frag_index, 1 | 5 | 12) {
+                continue;
+            }
+            assert!(reassembler.push(datagram.clone()).unwrap().is_none());
+        }
+        assert_eq!(reassembler.pending_frames(), 1);
+        let prediction = reassembler.predict(22).unwrap();
+        assert!(prediction.nack_now);
+    }
+
+    /// RS 校验片的序号写在 `flags` 高字节，`reserved` 仍是组大小。
+    #[test]
+    fn rs_parity_index_lives_in_the_high_flags_byte() {
+        let header = VideoDatagramHeader {
+            frame_id: 1,
+            frag_index: 0,
+            frag_count: 16,
+            flags: VIDEO_DATAGRAM_PARITY
+                | VIDEO_DATAGRAM_RS_PARITY
+                | ((3u16) << VIDEO_DATAGRAM_PARITY_INDEX_SHIFT),
+            codec: 0,
+            reserved: 16,
+            pts_us: 0,
+        };
+        let decoded = VideoDatagramHeader::decode(&header.encode()).unwrap();
+        assert_eq!(decoded, header);
+        assert!(decoded.is_rs_parity());
+        assert_eq!(decoded.parity_index(), 3);
+        assert_eq!(decoded.reserved, 16);
+    }
+
+    #[test]
+    fn bad_tail_length_is_rejected() {
+        let mut reassembler = VideoDatagramReassembler::new();
+        assert_eq!(
+            reassembler.set_tail(1, 0),
+            Err(VideoDatagramError::BadTailLen(0))
+        );
+        assert_eq!(
+            reassembler.set_tail(1, (VIDEO_DATAGRAM_PAYLOAD + 1) as u16),
+            Err(VideoDatagramError::BadTailLen(
+                (VIDEO_DATAGRAM_PAYLOAD + 1) as u16
+            ))
+        );
+        assert_eq!(reassembler.tail_len(1), None);
     }
 }

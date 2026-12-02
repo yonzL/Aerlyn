@@ -98,3 +98,40 @@ fn slice_nack_golden_bytes() {
     assert_eq!(&bytes[..12], &[1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 1]);
     assert_eq!(&bytes[12..], &[0, 0, 0, 0, 0, 0, 0, 2]);
 }
+
+#[test]
+fn frame_tail_golden_bytes() {
+    // ch2 type=3，6 B：frame_id u32 + tail_len u16（大端）。
+    let tail = aerlyn_wire::FrameTail::new(0x0102_0304, 700);
+    assert_eq!(
+        tail.encode(),
+        [0x01, 0x02, 0x03, 0x04, 0x02, 0xBC],
+        "FRAME_TAIL 必须逐字节固定"
+    );
+    assert_eq!(
+        aerlyn_wire::FrameTail::decode(&tail.encode()).unwrap(),
+        tail
+    );
+    assert_eq!(aerlyn_wire::FrameTail::LEN, 6);
+}
+
+#[test]
+fn rs_parity_header_keeps_group_size_and_parity_index() {
+    // 2.4.0：PARITY(bit1) + PARITY_RS(bit2) + parity_index 在高字节；reserved 仍是 G。
+    let header = aerlyn_wire::VideoDatagramHeader {
+        frame_id: 1,
+        frag_index: 2,
+        frag_count: 64,
+        flags: 0b110 | (3 << 8),
+        codec: 4,
+        reserved: 16,
+        pts_us: 0,
+    };
+    let bytes = header.encode();
+    assert_eq!(&bytes[4..6], &2u16.to_be_bytes());
+    assert_eq!(&bytes[8..10], &(0b110u16 | (3 << 8)).to_be_bytes());
+    assert_eq!(bytes[11], 16, "组大小仍写在 reserved");
+    let decoded = aerlyn_wire::VideoDatagramHeader::decode(&bytes).unwrap();
+    assert!(decoded.is_rs_parity());
+    assert_eq!(decoded.parity_index(), 3);
+}

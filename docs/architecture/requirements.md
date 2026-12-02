@@ -177,6 +177,16 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 | AW-REQ-079 | 内容自适应：QP 高/低时按步长调整目标码率，有保持窗口与上下限；与网络路径仲裁时网络优先。 | `src/adaptive.rs` | `src/adaptive.rs` 5 个单测 |
 | AW-REQ-080 | `VideoAdjusted` 的 `applied_kbps`/`accepted`：未 `accepted` 时客户端不推进本地策略状态；缺省按已接受处理以兼容 1.x。 | `machine.rs` `VideoAdjusted` 分支 | 码率确认用例 |
 
+### 3.11 媒体编码与恢复（2.4.0）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-081 | `FRAME_TAIL`（ch2 type=3，6 B）只能在对端声明 `FEATURE_FEC_TAIL` 后发送；`tail_len` 1…1080，与实际末片不一致则丢弃整帧。 | `src/plane.rs::FrameTail`、`VideoDatagramReassembler::set_tail` | `frame_tail_golden_bytes`、`bad_tail_length_is_rejected` |
+| AW-REQ-082 | §6.5 条件式：未声明尾长时不得生成尾组校验片、不得还原最后一片；声明后允许还原并只采信 `tail_len` 字节，帧长精确等于原帧。 | `fragment_video_fec_policy`、`PendingFrame::recover_group` | `declared_tail_is_recovered_exactly`、`without_a_tail_declaration_the_last_slot_stays_unrecovered` |
+| AW-REQ-083 | 未协商时的校验片生成与 1.2.3 逐字节等同。 | `FecPolicy::default` 分支 | `default_policy_is_byte_identical_to_legacy_xor`、`golden_bytes` |
+| AW-REQ-084 | `FEC_RS` 后端：GF(256)/`0x11d`/Cauchy；单擦除一次除法、多擦除有界消元；`flags` bit2=PARITY_RS、bit8–15=parity_index；丢 ≤ m 片可恢复，超过不得编造帧。 | `src/fec.rs`、`fragment_video_fec_policy` | `src/fec.rs` 7 个单测、`rs_recovers_two_erasures_in_a_group`、`rs_does_not_invent_a_frame_from_three_erasures` |
+| AW-REQ-085 | 新增平面 type 必须同步附录 A 与 `plane::type_id`，附录 A 计数为 22（含 `FRAME_TAIL`）。 | `plane::type_id::video`、`tests/spec_consistency.rs` | `data_plane_registry_matches_spec` |
+
 ### 3.8 能力位与扩展状态
 
 | ID | 需求 | 代码证据 | 验收 |

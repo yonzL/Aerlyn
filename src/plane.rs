@@ -239,6 +239,50 @@ impl CursorReset {
     }
 }
 
+/// ch2 `type=3`，6 B：帧尾有效长度（2.4.0，需 `FEATURE_FEC_TAIL`）。
+///
+/// 发送方在发送某帧的 DATAGRAM 之前在同一条 ch2 可靠流上发一条。接收方据此
+/// 允许用校验片还原**最后一个**数据片槽位，并只采信其中 `tail_len` 字节。
+/// 未协商时双方都不得发送/采信本消息，行为与 1.2.3 完全一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameTail {
+    pub frame_id: u32,
+    pub tail_len: u16,
+}
+
+impl FrameTail {
+    pub const LEN: usize = 6;
+
+    pub fn new(frame_id: u32, tail_len: u16) -> Self {
+        Self { frame_id, tail_len }
+    }
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let mut out = [0u8; Self::LEN];
+        out[0..4].copy_from_slice(&self.frame_id.to_be_bytes());
+        out[4..6].copy_from_slice(&self.tail_len.to_be_bytes());
+        out
+    }
+
+    pub fn decode(buf: &[u8]) -> Result<Self, InputError> {
+        need(buf, Self::LEN)?;
+        Ok(Self {
+            frame_id: get_u32(buf, 0),
+            tail_len: get_u16(buf, 4),
+        })
+    }
+
+    /// `tail_len` 必须落在 `1..=1080`（DATAGRAM 载荷上限）。
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.tail_len == 0
+            || usize::from(self.tail_len) > crate::video_datagram::VIDEO_DATAGRAM_PAYLOAD
+        {
+            return Err("FrameTail.tail_len out of range");
+        }
+        Ok(())
+    }
+}
+
 /// ch5 `type=1`，7 B。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioFmt {
@@ -396,6 +440,8 @@ pub mod type_id {
         pub const STREAM_HELLO: u16 = 0;
         pub const VIDEO_FRAME: u16 = 1;
         pub const STREAM_END: u16 = 2;
+        /// 2.4.0：帧尾有效长度（需 `FEATURE_FEC_TAIL`）。
+        pub const FRAME_TAIL: u16 = 3;
     }
     pub mod file {
         pub const FILE_CHUNK: u16 = 1;

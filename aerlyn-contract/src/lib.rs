@@ -89,6 +89,10 @@ pub const FEATURE_KEYBOARD_LAYOUT: u64 = 1 << 55;
 pub const FEATURE_CLIP_ORIGIN: u64 = 1 << 56;
 /// `RequestReference` reference invalidation ranges (2.3.0).
 pub const FEATURE_REF_INVALIDATION: u64 = 1 << 57;
+/// `FRAME_TAIL` tail self-description (2.4.0).
+pub const FEATURE_FEC_TAIL: u64 = 1 << 58;
+/// Reed-Solomon erasure parity (2.4.0).
+pub const FEATURE_FEC_RS: u64 = 1 << 59;
 
 /// 视频能力位登记表：`(名称, 位)`。
 pub const VIDEO_BITS: &[(&str, u64)] = &[
@@ -117,6 +121,8 @@ pub const FEATURE_BITS: &[(&str, u64)] = &[
     ("FEATURE_KEYBOARD_LAYOUT", FEATURE_KEYBOARD_LAYOUT),
     ("FEATURE_CLIP_ORIGIN", FEATURE_CLIP_ORIGIN),
     ("FEATURE_REF_INVALIDATION", FEATURE_REF_INVALIDATION),
+    ("FEATURE_FEC_TAIL", FEATURE_FEC_TAIL),
+    ("FEATURE_FEC_RS", FEATURE_FEC_RS),
 ];
 
 /// 固定长度登记表：`(名称, 字节数)`。

@@ -101,6 +101,8 @@ fn feature_bits_are_fully_registered() {
             "FEATURE_REF_INVALIDATION",
             aerlyn_wire::FEATURE_REF_INVALIDATION,
         ),
+        ("FEATURE_FEC_TAIL", aerlyn_wire::FEATURE_FEC_TAIL),
+        ("FEATURE_FEC_RS", aerlyn_wire::FEATURE_FEC_RS),
     ]
     .into_iter()
     .map(|(n, b)| (n.to_owned(), b))

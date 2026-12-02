@@ -51,6 +51,10 @@ pub const FEATURE_KEYBOARD_LAYOUT: u64 = 1 << 55;
 pub const FEATURE_CLIP_ORIGIN: u64 = 1 << 56;
 /// 支持 `RequestReference` 参考帧作废区间（2.3.0）。
 pub const FEATURE_REF_INVALIDATION: u64 = 1 << 57;
+/// 支持 `FRAME_TAIL` 帧尾自描述（2.4.0）。
+pub const FEATURE_FEC_TAIL: u64 = 1 << 58;
+/// 支持 `FEC_RS` 纠擦除校验片（2.4.0）。
+pub const FEATURE_FEC_RS: u64 = 1 << 59;
 
 /// 功能能力位的类型化视图。
 ///
@@ -76,7 +80,9 @@ impl FeatureCaps {
             | FEATURE_PEN_INPUT
             | FEATURE_KEYBOARD_LAYOUT
             | FEATURE_CLIP_ORIGIN
-            | FEATURE_REF_INVALIDATION,
+            | FEATURE_REF_INVALIDATION
+            | FEATURE_FEC_TAIL
+            | FEATURE_FEC_RS,
     );
 
     pub const fn from_bits(bits: u64) -> Self {

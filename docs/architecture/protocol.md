@@ -1,17 +1,17 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.3.0（wire 400）
+title: Aerlyn Wire 协议规范 2.4.0（wire 400）
 status: active
-version: 2.3.0
+version: 2.4.0
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.3.0
+# Aerlyn Wire 协议规范 2.4.0
 
-Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.3.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
+Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.4.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
 **只有本文的数值与布局是规范性的。** 常量名指向 `src/` 中的定义处，便于逐条核对。
 
@@ -320,6 +320,8 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 | 55 | `FEATURE_KEYBOARD_LAYOUT` | `KeyboardLayout` 声明 |
 | 56 | `FEATURE_CLIP_ORIGIN` | `ClipOffer.origin` 回环抑制 |
 | 57 | `FEATURE_REF_INVALIDATION` | `RequestReference` 参考帧作废区间 |
+| 58 | `FEATURE_FEC_TAIL` | `FRAME_TAIL` 帧尾自描述 |
+| 59 | `FEATURE_FEC_RS` | Reed–Solomon 纠擦除校验片 |
 
 其余位由实现按产品策略分配并在同一字段协商；**未知位必须原样保留**，不得因存在未知位而拒绝会话。旧端忽略未实现的功能位，新端只打开已实现的功能位；功能位不得用来替代协议版本判断。
 
@@ -431,7 +433,7 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 | 0 | 4 | `frame_id` | 帧号 |
 | 4 | 2 | `frag_index` | 数据分片为片序号；`PARITY` 分片为组序号 |
 | 6 | 2 | `frag_count` | 本帧数据分片总数（校验片也填这个值） |
-| 8 | 2 | `flags` | `KEY=bit0`、`PARITY=bit1` |
+| 8 | 2 | `flags` | `KEY=bit0`、`PARITY=bit1`、`PARITY_RS=bit2`（2.4.0）、bit8–15 = `parity_index`（2.4.0） |
 | 10 | 1 | `codec` | `0` H264 / `1` H265 / `2` VP8 / `3` VP9 / `4` AV1 / `5` RAW |
 | 11 | 1 | `reserved` | 数据分片恒为 `0`；`PARITY` 分片表示组大小 `G`（`2…64`） |
 | 12 | 8 | `pts_us` | 采集时间戳 |
@@ -446,21 +448,53 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 ### 6.5 XOR FEC
 
-每 `G` 个数据分片（默认 `G = 16`，即 `VIDEO_DATAGRAM_FEC_GROUP`）生成 1 个校验片。**`G` 写在校验片头的 `reserved` 字节里，接收方必须从该字节读取，不得假定为 16**；校验片的 `reserved ∉ 2…64` 或 `frag_index ≥ frag_count / G` → 整报丢弃。
+每 `G` 个数据分片（默认 `G = 16`，即 `VIDEO_DATAGRAM_FEC_GROUP`）生成校验片。**`G` 写在校验片头的 `reserved` 字节里，接收方必须从该字节读取，不得假定为 16**；校验片的 `reserved ∉ 2…64` 或 `frag_index ≥ frag_count / G` → 整报丢弃。
 
-校验片：`flags` 置 `PARITY`，`frag_index = 组序号`（必须 `< frag_count / G`），载荷为该组全部数据分片逐字节 XOR（组内片长不一致时按最长片对齐、缺位视为 0，因此校验片载荷恒为 1080 B）。
+校验片：`flags` 置 `PARITY`，`frag_index = 组序号`（必须 `< frag_count / G`），载荷为该组全部数据分片逐字节 XOR（组内片长不一致时按最长片对齐、缺位视为 0，因此 XOR 校验片载荷恒为 1080 B）。
 
-恢复条件：某组内**恰好缺 1 片**、且该片不是帧尾槽位时，可用校验片逐字节还原（见下节受保护范围）。缺 2 片及以上无法恢复，只能等重传或等 IDR。校验片自身丢失不影响正确性。
+恢复条件：某组内**恰好缺 1 片**，且该片不是帧尾槽位（除非该帧已声明 `FRAME_TAIL`，见下），可用校验片逐字节还原。缺 2 片及以上（RS 后端除外，见 §6.5.2）无法恢复，只能等重传或等 IDR。校验片自身丢失不影响正确性。
 
-**受保护范围（规范性）**：校验片载荷恒为 1080 B，因此它只能表达满长分片。
+#### 6.5.1 受保护范围（条件式，2.4.0 起）
 
-- 尾组不足 `G` 片时（`frag_count % G != 0`）不生成校验片，尾组丢片只能靠重传或 IDR；
-- 发送方**不得**为“覆盖帧尾分片的满组”生成校验片：`frag_count % G == 0` 且尾片短于 1080 B 时，最后一个组不生成 parity。理由是向后兼容：仍按旧规则还原的对端会把尾槽补成 1080 B、拼出长度错误的帧。代价是该组失去**全部**单丢片容错（不只是尾片），只能等 `SliceNack`/IDR；
-- 接收方**不得**用校验片还原**最后一个**数据分片槽位——它可能是短尾片，而校验片载荷恒为满长；即使对端仍然发出了该组的校验片，帧也保持未完成，走 `SliceNack` 或等 IDR。
+校验片载荷恒为 1080 B，因此它只能表达满长分片。是否保护尾组，取决于该帧有没有声明尾长：
 
-因此 FEC 的可恢复范围是：受保护组内、且**不是帧尾那一片**的单个丢片。
+| 情形 | 尾组（`frag_count % G != 0`） | 含短尾片的满组 | 还原最后一槽 |
+|---|---|---|---|
+| **未协商 `FEATURE_FEC_TAIL`**（1.2.3 行为） | 不生成校验片 | 不生成校验片 | **不得** |
+| 已协商但该帧**没有** `FRAME_TAIL` | 不生成校验片 | 不生成校验片 | **不得** |
+| 已协商且该帧**声明了** `FRAME_TAIL` | 生成（不足组按缺位 0 补齐） | 生成 | 允许，但只采信其中 `tail_len` 字节 |
+
+`FRAME_TAIL`（ch2 `type=3`，6 B）：
+
+| 偏移 | 宽度 | 字段 |
+|---|---|---|
+| 0 | 4 | `frame_id` |
+| 4 | 2 | `tail_len`（1…1080，本帧最后一片的有效字节数） |
+
+- 发送方在发送该帧的 DATAGRAM **之前**，在同一 ch2 可靠流上发一条；
+- 同一帧只发一次；`tail_len` 与该帧实际末片长度不一致 → 整帧丢弃（`FrameMismatch`）；
+- `FRAME_TAIL` 只带长度、不带像素数据，不改变 §6.6 的 8 帧并发上限。
+
+因此 FEC 的可恢复范围是：受保护组内的单个丢片；声明了尾长的帧额外包括**帧尾那一槽**（按 `tail_len` 截断）。
 
 同一帧的校验片必须携带相同的 `reserved`（`G`），否则整帧丢弃（`FecMismatch`）。
+
+#### 6.5.2 Reed–Solomon 校验片（`FEC_RS`，2.4.0）
+
+协商了 `FEATURE_FEC_RS` 时，发送方可以把一组内的 1–4 个校验片换成 RS 纠擦除码：
+
+| 位 | 含义 |
+|---|---|
+| `flags` bit2 `PARITY_RS` | 本校验片是 RS，不是 XOR |
+| `flags` bit8–15 | 本组内第几个校验片（`parity_index`，0…3） |
+
+`reserved` 仍是组大小 `G`，`frag_index` 仍是组序号；**既有校验判据不变**（`reserved ∈ 2…64`、`frag_index < frag_count / G`），所以未协商的接收方只会把这些校验片当成不认识的扩展而丢弃那几片，不会解错帧。
+
+- 码元：GF(256)，多项式 `0x11d`，Cauchy 矩阵；单擦除走一次除法（不做矩阵求逆），多擦除做有界消元（≤ 4×4）；
+- 每组校验片数 `m` 由发送方按 `NetReport.loss_ppm` 自适应（1…4），接收方按收到的校验片个数得知实际 `m`；
+- 一组内丢片数 ≤ 可用 RS 校验片数时可恢复；超过时不得编造帧，回到 `SliceNack`/IDR；
+- 一组里同时出现 XOR 与 RS 校验片时以 RS 为准（`parity_index` 为 0 的那片可能两种都不是，接收方按 bit2 判定）。
+
 
 ### 6.6 重组与解码
 
@@ -974,7 +1008,7 @@ VideoStop Welcome
 | 通道 | `type` | 名称 |
 |---|---|---|
 | ch1 input | 1 | `INPUT_BATCH` |
-| ch2 video | 0 / 1 / 2 | `STREAM_HELLO` / `VIDEO_FRAME` / `STREAM_END` |
+| ch2 video | 0 / 1 / 2 / 3 | `STREAM_HELLO` / `VIDEO_FRAME` / `STREAM_END` / `FRAME_TAIL` |
 | ch3 file | 1 / 2 / 3 / 4 / 5 / 6 | `FILE_CHUNK` / `FILE_ACK` / `FILE_END` / `FILE_ERROR` / `FILE_CHUNK_ZSTD` / `FILE_RESUME_HINT` |
 | ch4 cursor | 1 / 2 / 3 / 4 | `CURSOR_SHAPE` / `CURSOR_RESET` / `CURSOR_POS` / `CURSOR_STATE` |
 | ch5 audio | 1 / 2 | `AUDIO_FMT` / `AUDIO_FRAME` |
@@ -1012,4 +1046,6 @@ VideoStop Welcome
 7. `PlanePriorities` 双向 ack 成对，`AdaptivePriorities` 不把 control 降档；
 8. 所有超时按 §14 的预算触发并有日志；
 9. 错误码表 35 项可往返映射（`code → 名称 → code`）；
-10. 未知 `type` / 未知 TLV 不引起断开。
+10. 未知 `type` / 未知 TLV 不引起断开；
+11. 声明了 `FRAME_TAIL` 的帧还原短尾片后长度精确等于原帧，未声明时尾槽不可还原；
+12. `FEC_RS` 下丢 2 片可恢复，丢 3 片（`m = 2`）不会被编造成一帧。
