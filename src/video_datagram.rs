@@ -453,11 +453,11 @@ impl PendingFrame {
             return false;
         }
         let mut data = xor.data.clone();
-        for index in start..end {
-            if index == target {
+        for (offset, part) in self.parts[start..end].iter().enumerate() {
+            if start + offset == target {
                 continue;
             }
-            if let Some(part) = &self.parts[index] {
+            if let Some(part) = part {
                 for (dst, src) in data.iter_mut().zip(part) {
                     *dst ^= *src;
                 }
