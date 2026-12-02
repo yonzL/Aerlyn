@@ -14,10 +14,23 @@
 ## 必跑命令
 
 ```bash
-cargo test --offline
-cargo test --test spec_consistency --offline
+cargo test --workspace --all-targets --all-features --offline
+cargo clippy --workspace --all-targets --all-features --offline -- -D warnings
 cargo fmt --check
+cargo doc --no-deps --offline
 ```
+
+### CI 就是这四条
+
+`.github/workflows/ci.yml` 的 `gate` job 原样跑上面四条（ubuntu + windows 各一份），
+触发条件是 `push`（`main` 与 `v*` tag）、`pull_request`、手动触发。所以：
+
+- 任何报告里的「N passed」都能在 Actions 里找到对应一次运行；
+- tag 的推送也会跑一遍门禁，**发布前的数字可复验**；
+- 本地不需要联网：CI 先用 `cargo fetch --locked` 把依赖下载一次，之后的四条命令仍然带 `--offline`。
+
+`msrv` job（Rust 1.85.0，只做 `cargo check`）只在手动触发与每周计划里跑：
+`Cargo.toml` 的 `rust-version = "1.85"` 在历史上没人实测过，它单独看、不阻塞主线。
 
 协议一致性测试通过 `include_str!` 读取**唯一权威规范**与四份审计/需求快照：
 

@@ -13,7 +13,9 @@ cargo doc --no-deps --offline
 
 - [ ] 四条全绿；
 - [ ] `cargo test` 的失败数为 0（含 `--all-targets`，不要只跑 lib）；
-- [ ] `tests/compile_fail_check.rs` 通过（`#[non_exhaustive]` 仍然生效）。
+- [ ] `tests/compile_fail_check.rs` 通过（`#[non_exhaustive]` 仍然生效）；
+- [ ] **CI 上同样四条是绿的**（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 的 `gate` job，ubuntu + windows）：
+  推送 `v*` tag 会自动跑一遍，把它当作发布前的独立复验，而不是只看本地终端。
 
 ## 2. 三方对齐（需求 / 实现 / 验收）
 

@@ -1,0 +1,93 @@
+name: ci
+
+# 门禁的唯一权威就是这四个命令（与 docs/development/freeze-checklist.md §1 一致）：
+#   cargo test --workspace --all-targets --all-features --offline
+#   cargo clippy --workspace --all-targets --all-features --offline -- -D warnings
+#   cargo fmt --check
+#   cargo doc --no-deps --offline
+#
+# 仓库本地开发全程 `--offline`（含 tests/compile_fail 的手写 harness）。CI 在全新 runner 上
+# 没有 crate 缓存，所以先用 `cargo fetch --locked` 把依赖（含 fixture crate 的）下载一次，
+# 之后的每个门禁命令仍然带 `--offline` —— 这样「门禁不依赖临时网络」的性质在 CI 里也成立。
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  # MSRV 只按需跑：1.85.0 的结果单独看，不阻塞主线（见 msrv job 的注释）。
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "5"
+  # 让 Windows 上的路径与行尾差异不影响断言。
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  gate:
+    name: gate / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install stable toolchain (clippy + rustfmt)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: warm the crate cache (online, once)
+        run: |
+          cargo fetch --locked
+          # fixture crate 没有提交 Cargo.lock（gitignore），所以这里不加 --locked：
+          # 它需要先生成 lock 并解析依赖。
+          cargo fetch --manifest-path tests/compile_fail/Cargo.toml
+
+      - name: gate — tests
+        run: cargo test --workspace --all-targets --all-features --offline
+
+      - name: gate — clippy
+        run: cargo clippy --workspace --all-targets --all-features --offline -- -D warnings
+
+      - name: gate — fmt
+        run: cargo fmt --check
+
+      - name: gate — doc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --offline
+
+  msrv:
+    # README 与 Cargo.toml 声称 MSRV 1.85，但历史上没人实测过（见 2.6.0 评审的「未覆盖」）。
+    # 用一个单独的 job 把它变成可测的：只做 `cargo check`，并且只在手动触发/每周计划里跑，
+    # 避免一条已知未验证的声明把日常 push 变成红灯。
+    name: msrv / 1.85.0
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install 1.85.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85.0"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: warm the crate cache (online, once)
+        run: cargo fetch --locked
+
+      - name: build against MSRV
+        run: cargo check --workspace --all-targets --all-features --offline

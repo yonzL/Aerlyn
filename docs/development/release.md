@@ -30,11 +30,14 @@
 ## 发布前检查
 
 ```bash
-cargo test --offline
-cargo test --test spec_consistency --offline
+cargo test --workspace --all-targets --all-features --offline
+cargo clippy --workspace --all-targets --all-features --offline -- -D warnings
 cargo fmt --check
-cargo doc --no-deps
+cargo doc --no-deps --offline
 ```
+
+这四条就是 CI 的 `gate` job（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)）；
+推送 `v*` tag 也会跑一遍，所以发布说明里的测试计数有对应的 Actions 运行可查。
 
 文档-only 变更不升级版本、不移动 tag。协议行为变化必须：
 
