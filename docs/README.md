@@ -50,6 +50,7 @@ Aerlyn Wire 是面向远程桌面与设备运维场景的直连二进制会话�
 - [1.x → 2.0.0 迁移指南](design/api-migration-2.0.md)
 - [2.0 路线图](design/2.0-roadmap.md)
 - [2.4 媒体编码与恢复决策记录](design/2.4-fec-decisions.md)
+- [复盘：四轮评审与修复](design/postmortem-2.6-review-rounds.md)
 - [上游协议对比与 2.x 吸收清单](design/upstream-rd-protocol-comparison.md)
 - [协议 1.0 设计档案](design/protocol-v4-archive.md)
 

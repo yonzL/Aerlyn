@@ -140,6 +140,7 @@
 ## 相关页面
 
 - [协议规范 2.6.0](protocol.md)
+- [复盘：四轮评审与修复](../design/postmortem-2.6-review-rounds.md)
 - [需求规格（从代码反推）](requirements.md)
 - [漂移审计（历史快照）](drift-audit.md)
 - [已知问题](../known-issues.md)
