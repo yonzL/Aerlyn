@@ -97,6 +97,10 @@ fn feature_bits_are_fully_registered() {
             aerlyn_wire::FEATURE_KEYBOARD_LAYOUT,
         ),
         ("FEATURE_CLIP_ORIGIN", aerlyn_wire::FEATURE_CLIP_ORIGIN),
+        (
+            "FEATURE_REF_INVALIDATION",
+            aerlyn_wire::FEATURE_REF_INVALIDATION,
+        ),
     ]
     .into_iter()
     .map(|(n, b)| (n.to_owned(), b))

@@ -1,6 +1,6 @@
 # Roadmap
 
-当前版本：**2.2.0**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
+当前版本：**2.3.0**（wire `400`）。本页只列有明确状态的事项，不承诺日期。
 
 ## 已完成
 
@@ -13,6 +13,7 @@
 - 2.0.0：API 可演进性：A 清单公开类型全部 `#[non_exhaustive]` + `Default`/构造器；`aerlyn-contract` 能力位与固定长度全量登记；手写 compile-fail harness；wire 仍 `400`。
 - 2.1.0：会话权限：`SessionRole`/`PermissionSet`/`PermissionChanged`；host 入口强制 + 执行点复核；恢复后权限快照；控制权转移审计；错误码 14 `TooManyAttempts`；wire 仍 `400`。
 - 2.2.0：输入/显示/剪贴板：IME 与笔事件 kind 8–11 + 合并规则；`KeyboardLayout`；`DisplayMode`/`DisplayModeResult`；`ClipOffer.origin` 与会话级剪贴板预算；`op_id` 幂等与错误码 36；路径边界；wire 仍 `400`。
+- 2.3.0：媒体策略与多 viewer：预算分配算术与预览默认值；`RequestReference` 作废区间；丢包预测；内容自适应控制器；`VideoAdjusted` 码率确认；wire 仍 `400`。
 
 ## 维护中
 
@@ -22,7 +23,7 @@
 
 ## 规划中（未实现）
 
-- 2.3–2.6 路线：媒体与多 viewer、媒体编码与恢复、韧性/可观测、一致性与冻结；详见 [2.0 路线图](design/2.0-roadmap.md)。2.0 仍定位为远程看/控，不含执行面。其中部分交付来自上游对照结论，见 [上游协议对比与 2.x 吸收清单](design/upstream-rd-protocol-comparison.md)。
+- 2.4–2.6 路线：媒体编码与恢复（唯一碰线候选，开工前先过设计评审）、韧性/可观测、一致性与冻结；详见 [2.0 路线图](design/2.0-roadmap.md)。2.0 仍定位为远程看/控，不含执行面。其中部分交付来自上游对照结论，见 [上游协议对比与 2.x 吸收清单](design/upstream-rd-protocol-comparison.md)。
 - standalone 内的 client/host 示例；当前边界是只发布 wire。
 - 编解码器、文件系统、压缩、SHA-256 的产品级实现；这些属于宿主。
 

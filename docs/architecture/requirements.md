@@ -95,7 +95,7 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 
 | ID | 需求 | 代码证据 | 验收 |
 |---|---|---|---|
-| AW-REQ-020 | `ControlMessage` 有 59 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
+| AW-REQ-020 | `ControlMessage` 有 60 个已结构化类型；未知 type 保留 `Unknown{type_name,raw}`，不得反序列化失败。 | `src/message.rs::ControlMessage`/`control_dispatch!` | control registry 往返/未知类型测试 |
 | AW-REQ-021 | JSON 使用 `type` 字段分派；`to_json` 生成同一 tag；未知类型原样回写。 | `message.rs` | `full_control_registry_roundtrip` |
 | AW-REQ-022 | control 类型表、`type_name`、分派由同一张表生成；新增类型不得只改一处。 | `control_dispatch!` | `protocol_spec_control_registry_matches_code`、`full_control_registry_roundtrip` |
 | AW-REQ-023 | 状态机必须按方向表拒绝错误方向；`Unknown` 在状态机中静默忽略，不得 panic。 | `src/machine.rs`、`direction_allowed` | `machine` 方向/Unknown 测试 |
@@ -165,6 +165,17 @@ method: 从 public API、类型不变量、编码器/解码器校验和测试反
 | AW-REQ-072 | 剪贴板来源标记 `origin`：值为 `2` 的内容不回送；会话聚合预算 64 MiB 跨条累计，同时未完成 ≤ 32 条。 | `src/clipboard.rs`、`ClipOffer::should_echo_back` | `src/clipboard.rs` 4 个单测 |
 | AW-REQ-073 | 侧效 `op_id` 幂等：窗口内重放返回首次结果；未出结果回 `OutcomeUnknown`；表满回 `Busy` 且不执行。 | `src/idempotency.rs`、`SessionMachine::complete_op` | `src/idempotency.rs` 4 个单测 |
 | AW-REQ-074 | 文件浏览路径下限校验：非空、≤ 4096 B、无 NUL、无 `..` 组件；文件名必须单级。 | `src/path.rs` | `src/path.rs` 4 个单测 |
+
+### 3.10 媒体策略与多 viewer（2.3.0）
+
+| ID | 需求 | 代码证据 | 验收 |
+|---|---|---|---|
+| AW-REQ-075 | 预算分配：只算可见 viewer；总预算不足保底时等分降级；余量按权重（展开 4、缩略图 1）注水；满足后让出；不可见 `fps=0`；纯重分配不触发全体关键帧。 | `src/viewer.rs::allocate` | `src/viewer.rs` 6 个单测、`tests/media_policy.rs` 基准 |
+| AW-REQ-076 | 预览默认最长边 320 px、按物理像素等比缩放、尺寸稳定 200 ms 后才切换。 | `preview_size`、`PreviewSizeStabilizer` | `preview_size_*` 两个单测 |
+| AW-REQ-077 | `RequestReference` 区间 `first ≤ last`、每 display 存 32 条；命中未完成帧必须释放 pending 名额；不支持回 `Error{2}`。 | `machine.rs`、`VideoDatagramReassembler::discard_range` | 作废区间用例 |
+| AW-REQ-078 | 丢包预测：某组缺失片数超过可用校验片数立即可 NACK，判不出时仍等 20 ms。 | `VideoDatagramReassembler::predict` | 预测用例 |
+| AW-REQ-079 | 内容自适应：QP 高/低时按步长调整目标码率，有保持窗口与上下限；与网络路径仲裁时网络优先。 | `src/adaptive.rs` | `src/adaptive.rs` 5 个单测 |
+| AW-REQ-080 | `VideoAdjusted` 的 `applied_kbps`/`accepted`：未 `accepted` 时客户端不推进本地策略状态；缺省按已接受处理以兼容 1.x。 | `machine.rs` `VideoAdjusted` 分支 | 码率确认用例 |
 
 ### 3.8 能力位与扩展状态
 

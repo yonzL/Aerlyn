@@ -741,3 +741,92 @@ mod tests {
         assert_eq!(err, VideoDatagramError::TooLarge(VIDEO_DATAGRAM_MTU + 1));
     }
 }
+
+/// 2.3.0 丢包预测：给定一帧当前的收片状态，判断「不再收到任何数据分片」时
+/// 它是否已经**证明**凑不齐。
+///
+/// 判据只有一条：某组内缺失片数 > 该组可用校验片数（0 或 1），且缺的不是
+/// 可以被后续重传补上的位置时——即 `missing - recoverable > 0`。
+/// 帧尾槽位按 §6.5 不可用校验片还原，因此尾槽缺失也算不可恢复。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LossPrediction {
+    /// 当前缺失的数据分片数。
+    pub missing: u32,
+    /// 其中已经确定无法由已有校验片还原的数量。
+    pub unrecoverable: u32,
+    /// 是否应立即 NACK/请求，而不是等 20 ms 定时路径。
+    pub nack_now: bool,
+}
+
+impl VideoDatagramReassembler {
+    /// 预测指定帧的可完成性；帧不在待重组表里时返回 `None`。
+    pub fn predict(&self, frame_id: u32) -> Option<LossPrediction> {
+        let frame = self.pending.get(&frame_id)?;
+        let total = frame.parts.len();
+        if total == 0 {
+            return None;
+        }
+        let group = usize::from(frame.fec_group);
+        let missing_indexes: Vec<usize> = (0..total)
+            .filter(|index| frame.parts[*index].is_none())
+            .collect();
+        if missing_indexes.is_empty() {
+            return Some(LossPrediction {
+                missing: 0,
+                unrecoverable: 0,
+                nack_now: false,
+            });
+        }
+        let mut unrecoverable = 0u32;
+        if group == 0 {
+            // 没有校验片信息：缺片一律无法自愈，只能等重传或 IDR。
+            unrecoverable = missing_indexes.len() as u32;
+        } else {
+            let groups = total.div_ceil(group);
+            for group_index in 0..groups {
+                let start = group_index * group;
+                let end = (start + group).min(total);
+                let missing_in_group: Vec<usize> = (start..end)
+                    .filter(|index| frame.parts[*index].is_none())
+                    .collect();
+                if missing_in_group.is_empty() {
+                    continue;
+                }
+                let parity_available = frame.parity.contains_key(&(group_index as u16));
+                let tail_missing = missing_in_group.last().copied() == Some(total - 1);
+                // 尾槽不被校验片保护（§6.5），所以它能吃掉的容错名额是 0。
+                let recoverable = if parity_available && !tail_missing {
+                    1
+                } else {
+                    0
+                };
+                unrecoverable += missing_in_group.len().saturating_sub(recoverable) as u32;
+            }
+        }
+        Some(LossPrediction {
+            missing: missing_indexes.len() as u32,
+            unrecoverable,
+            nack_now: unrecoverable > 0,
+        })
+    }
+
+    /// 作废 `first..=last` 区间内仍在等片的帧，**释放 pending 名额**。
+    ///
+    /// 返回被丢弃的帧号；`completed` 集合不变（已完成帧本来就不占名额）。
+    pub fn discard_range(&mut self, first: u32, last: u32) -> Vec<u32> {
+        if first > last {
+            return Vec::new();
+        }
+        let dropped: Vec<u32> = self
+            .pending
+            .keys()
+            .copied()
+            .filter(|id| *id >= first && *id <= last)
+            .collect();
+        for id in &dropped {
+            self.pending.remove(id);
+        }
+        self.order.retain(|id| !(*id >= first && *id <= last));
+        dropped
+    }
+}

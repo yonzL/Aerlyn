@@ -49,6 +49,8 @@ pub const FEATURE_PEN_INPUT: u64 = 1 << 54;
 pub const FEATURE_KEYBOARD_LAYOUT: u64 = 1 << 55;
 /// 支持 `ClipOffer.origin` 回环抑制（2.2.0）。
 pub const FEATURE_CLIP_ORIGIN: u64 = 1 << 56;
+/// 支持 `RequestReference` 参考帧作废区间（2.3.0）。
+pub const FEATURE_REF_INVALIDATION: u64 = 1 << 57;
 
 /// 功能能力位的类型化视图。
 ///
@@ -73,7 +75,8 @@ impl FeatureCaps {
             | FEATURE_IME_INPUT
             | FEATURE_PEN_INPUT
             | FEATURE_KEYBOARD_LAYOUT
-            | FEATURE_CLIP_ORIGIN,
+            | FEATURE_CLIP_ORIGIN
+            | FEATURE_REF_INVALIDATION,
     );
 
     pub const fn from_bits(bits: u64) -> Self {

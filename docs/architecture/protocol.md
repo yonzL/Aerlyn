@@ -1,17 +1,17 @@
 ---
 id: aerlyn-wire-protocol
 type: architecture-design
-title: Aerlyn Wire 协议规范 2.2.0（wire 400）
+title: Aerlyn Wire 协议规范 2.3.0（wire 400）
 status: active
-version: 2.2.0
+version: 2.3.0
 wire_proto_version: 400
 alpn: aerlyn/4
 date: 2026-11-21
 ---
 
-# Aerlyn Wire 协议规范 2.2.0
+# Aerlyn Wire 协议规范 2.3.0
 
-Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.2.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
+Aerlyn Wire 是桌面远控/远程桌面场景的二进制会话协议：八个并行平面（control / input / video / file / cursor / audio / feedback / clipboard）共享一条已认证的 QUIC 连接（可降级为 TCP），每个平面独立流、独立优先级、独立背压。本文是 2.3.0 的完整线格式与状态机规范；2.0.0 只改 Rust API 形状，2.1.0 新增 `PermissionChanged` 与错误码 14，2.2.0 新增输入事件 kind 8–11、`KeyboardLayout`/`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin`、`op_id` 与错误码 36，既有字段与 1.2.3 逐字节相同。
 
 **只有本文的数值与布局是规范性的。** 常量名指向 `src/` 中的定义处，便于逐条核对。
 
@@ -153,6 +153,19 @@ TCP 不提供流隔离与 DATAGRAM，因此：
 | cursor | 4 | 丢最旧 |
 
 ---
+
+### 2.6 多 viewer 预算（engine 策略，2.3.0）
+
+会话视频总预算只在**可见 viewer** 之间分配，音频、文件与普通连接不计入：
+
+1. 总预算不足「可见数 × 保底」时**等分**（降级，不保底）；
+2. 否则每人先拿保底（默认 300 kbps），余量按权重分配：展开/独立窗权重 4、缩略图权重 1；
+3. 达到自己 `demand_kbps` 的 viewer 让出余量，余量按同一权重继续注水（water-filling），最终剩下的记为 unused；
+4. 不可见 viewer 的份额与帧率恒为 0（`fps = 0` 暂停）；同设备另有可见独立窗口时由宿主把它标为可见；
+5. 单纯重分配**不触发全体关键帧**——重分配不改编码参数，关键帧只由分辨率/编码器变更路径触发；
+6. 预览缩略图默认最长边 320 px（**默认值，宿主可配**），按物理像素等比缩放，目标尺寸连续稳定 200 ms 后才切换编码尺寸。
+
+预算策略与预览默认值不是 wire 常量，不进能力位；宿主可覆盖。
 
 ## 3. 握手（2 RTT）
 
@@ -306,6 +319,7 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 | 54 | `FEATURE_PEN_INPUT` | 笔输入事件 |
 | 55 | `FEATURE_KEYBOARD_LAYOUT` | `KeyboardLayout` 声明 |
 | 56 | `FEATURE_CLIP_ORIGIN` | `ClipOffer.origin` 回环抑制 |
+| 57 | `FEATURE_REF_INVALIDATION` | `RequestReference` 参考帧作废区间 |
 
 其余位由实现按产品策略分配并在同一字段协商；**未知位必须原样保留**，不得因存在未知位而拒绝会话。旧端忽略未实现的功能位，新端只打开已实现的功能位；功能位不得用来替代协议版本判断。
 
@@ -356,7 +370,7 @@ ResumeTicket { id: u64, nonce: [16]u8, exp_ms: u64 }
 | `VideoConfig` | C→H | `req_id: u32`（**必填**）、`display: u8`（**必填**）、`codec_pref: u8[]`（有序 codec id，空 = 主机默认序）、`max_fps: u16`（**必填**；`VideoConfig::default()` 为 60）、`max_kbps: u32`（**必填**；`default()` 为 8 000）、`active: bool`（默认 false）、`priority: u8`（`0` 延迟优先 / `1` 清晰优先，默认 `0`）、`scale: u16`（输出缩放百分比，默认 100）、`quality: u8`（默认 70）、`quality_mode: u8`（`0` lossless / `1` text / `2` balanced / `3` motion，默认 `2`）、`chroma_pref: u8`（§5.2 位图，默认 `0`）、`bit_depth_pref: u8`（§5.2 位图，默认 `0`）、`extensions: Extension[]` |
 | `VideoReady` | H→C | `req_id: u32`（回显）、`display: u8`、`codec: u8`、`profile: u8`、`level: u16`、`chroma: u8`、`bit_depth: u8`、`width: u16`、`height: u16`、`max_fps: u16`、`max_kbps: u32`、`hw: bool` |
 | `CodecConfig` | H→C | `display: u8`、`codec: u8`、`profile: u8`、`level: u16`、`chroma: u8`、`bit_depth: u8`、`extradata: byte[]`（H.264 SPS/PPS、H.265 VPS/SPS/PPS、AV1 sequence header；VP8/VP9/RAW 为空） |
-| `VideoAdjusted` | H→C | `display: u8`、`max_fps: u16`、`actual_fps: u16`、`reason`（`CAPABILITY`/`CONGESTION`/`ENCODER_INIT`/`DECODER_ERROR`/`CODEC_FALLBACK`/`QUALITY_MODE`）、`retry_after_ms: u32` |
+| `VideoAdjusted` | H→C | `display: u8`、`max_fps: u16`、`actual_fps: u16`、`reason`（`CAPABILITY`/`CONTENT`/`CONGESTION`/`ENCODER_INIT`/`DECODER_ERROR`/`CODEC_FALLBACK`/`QUALITY_MODE`）、`retry_after_ms: u32`、`applied_kbps: u32`（2.3.0，主机实际生效码率，`0` = 未声明）、`accepted: bool`（2.3.0，缺省 `true`） |
 | `VideoStop` | C→H | `display: u8` |
 | `RequestKeyframe` | C→H | `display: u8`、`reason: u8`（默认 `0`） |
 | `DecodeError` | C→H | `display: u8`、`codec: u8`、`frame_id: u32`、`reason: String` |
@@ -458,6 +472,17 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 ### 6.7 关键帧请求
 
 `RequestKeyframe`（C→H，字段为 `display` + `reason`）要求主机尽快发 IDR。`MediaHeader.request_id` 不由客户端指定：主机填 `0` 或内部序号，客户端不据此匹配。以下情形客户端必须主动请求：解码器报错、丢片无法恢复、恢复会话后、切换编码器后。
+
+**参考帧作废区间（2.3.0，`FEATURE_REF_INVALIDATION`）**：`RequestReference`（C→H，`display` + `first_frame_id` + `last_frame_id`）声明该区间内的帧不再可作为参考。
+
+- `first_frame_id` 不得大于 `last_frame_id`；每个 `display` 只保留最近 32 条区间；
+- 主机收到后必须丢弃这些仍在等片的帧并**释放 pending 名额**（§6.6 的 8 帧上限不得被作废帧占住）；
+- 主机不支持该能力时回 `Error{2 UnsupportedCapability}`，**不得**用 `50 CodecUnsupported`；
+- `RequestKeyframe` 仍是兜底路径，二者不互斥。
+
+**丢包预测（2.3.0）**：接收方可以在收齐之前就判断「剩余片数不足以凑齐本帧」——某组的缺失片数超过可用校验片数（0 或 1）时立即可 NACK/请求，不必等 20 ms 定时路径；判断不出时仍等 20 ms。迟到恢复路径不变。
+
+**内容自适应（2.3.0）**：engine 层纯算法（`ContentController`）根据编码输出字节与 QP 给出目标码率建议，经 `VideoAdjusted{reason: CONTENT}` 下发。它与 `NetReport` 驱动的路径**严格分工**：先网络后内容，网络有建议时内容建议无效。
 
 ### 6.8 未压缩回退
 
@@ -700,7 +725,7 @@ QUIC DATAGRAM 路径并行存在，用于低延迟：一帧切成 ≤ `MAX_VIDEO
 
 ### 12.1 编码
 
-控制面载荷是 UTF-8 JSON，消息身份由 JSON 内的 `type` 字符串决定（serde tag），**没有数字类型号**。注册表共 59 项：
+控制面载荷是 UTF-8 JSON，消息身份由 JSON 内的 `type` 字符串决定（serde tag），**没有数字类型号**。注册表共 60 项：
 
 ```
 AudioStart AudioStop Auth Bye Challenge ChannelHello ChannelWelcome
@@ -708,7 +733,7 @@ ClipAccept ClipDone ClipOffer ClipPull CodecConfig ControlOwner DecodeError
 DisplayChanged DisplayList DisplayMode DisplayModeResult Error FileAccept FileCancel FileDelete FileDone
 FileError FileGet FileList FileListing FileMeta FileMkdir FileOffer FileRename
 Hello HostStats InputConfig InputState InputStatus KeyboardLayout Ok PermissionChanged Ping PlanePriorities Pong PreviewSubscription PrivacyState
-Rejected RequestKeyframe Resume ResumeResult Saved Screenshot SendCad
+Rejected RequestKeyframe RequestReference Resume ResumeResult Saved Screenshot SendCad
 SessionEnded SessionInfo ShareRequest VideoAdjusted VideoConfig VideoReady
 VideoStop Welcome
 ```
@@ -721,7 +746,7 @@ VideoStop Welcome
 
 | 方向 | 消息 |
 |---|---|
-| C→H | Hello, Auth, Resume, ChannelHello, VideoConfig, VideoStop, RequestKeyframe, InputConfig, DecodeError, FileOffer, FileGet, FileList, FileCancel, ClipPull, AudioStart, AudioStop, Screenshot, SendCad, FileMkdir, FileDelete, FileRename, PreviewSubscription, ShareRequest, KeyboardLayout, DisplayMode |
+| C→H | Hello, Auth, Resume, ChannelHello, VideoConfig, VideoStop, RequestKeyframe, RequestReference, InputConfig, DecodeError, FileOffer, FileGet, FileList, FileCancel, ClipPull, AudioStart, AudioStop, Screenshot, SendCad, FileMkdir, FileDelete, FileRename, PreviewSubscription, ShareRequest, KeyboardLayout, DisplayMode |
 | H→C | Challenge, Welcome, ResumeResult, ChannelWelcome, Rejected, VideoReady, CodecConfig, VideoAdjusted, DisplayList, DisplayChanged, InputState, InputStatus, HostStats, Saved, SessionInfo, SessionEnded, ControlOwner, PrivacyState, PermissionChanged, DisplayModeResult, FileAccept, FileMeta, FileListing |
 | 双向 | Bye, Error, Ok, Ping, Pong, PlanePriorities, ClipOffer, ClipAccept, ClipDone, FileDone, FileError |
 
@@ -823,6 +848,10 @@ VideoStop Welcome
 - 首次执行尚未出结果就收到重放时，回 `Error{36 OutcomeUnknown}`（可能已生效，不得自动重试）；
 - 幂等表满且无过期条目可回收时，回 `Error{5 Busy}` 并**拒绝执行**，不得在不保证幂等的前提下执行侧效；
 - 表只回收过期条目，不驱逐活跃记录。
+
+### 12.4.6 RequestReference（2.3.0）
+
+`RequestReference`（C→H）：`{display u8, first_frame_id u32, last_frame_id u32}`，要求 `FEATURE_REF_INVALIDATION`。语义与门禁见 §6.7：`first ≤ last`、每 display 保留 32 条、命中未完成帧必须释放 pending 名额、不支持回 `Error{2}`。
 
 ### 12.5 目录浏览
 

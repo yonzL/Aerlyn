@@ -12,7 +12,8 @@
 | `v1.2.3` | 历史 | 纯文档：规范/需求/测试基线统一锁到 `protocol.md`，新增 §12.6 文件协商消息字段，附录 C 去重；修正 tag 内版本标注；wire 仍 `400` |
 | `2.0.0` | 历史 | API 可演进性：A 清单公开类型全部 `#[non_exhaustive]`，补 `Default`/构造器，`aerlyn-contract` 全量登记，手写 compile-fail harness；wire 仍 `400`，线格式零变化 |
 | `2.1.0` | 历史 | 会话权限：`SessionRole`/`PermissionSet`/`PermissionChanged`、host 入口强制与执行点复核、恢复权限快照、控制权审计、错误码 14 `TooManyAttempts`；wire 仍 `400` |
-| `2.2.0` | 当前 | 输入/显示/剪贴板：IME 与笔事件、输入合并规则、`KeyboardLayout`、`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin` 与会话级剪贴板预算、`op_id` 幂等（错误码 36 `OutcomeUnknown`）、路径边界；wire 仍 `400` |
+| `2.2.0` | 历史 | 输入/显示/剪贴板：IME 与笔事件、输入合并规则、`KeyboardLayout`、`DisplayMode`/`DisplayModeResult`、`ClipOffer.origin` 与会话级剪贴板预算、`op_id` 幂等（错误码 36 `OutcomeUnknown`）、路径边界；wire 仍 `400` |
+| `2.3.0` | 当前 | 媒体策略与多 viewer：预算分配算术、预览默认值与稳定窗口、`RequestReference` 作废区间、丢包预测、内容自适应控制器、`VideoAdjusted` 码率确认；wire 仍 `400` |
 | wire `400` | 当前 | 1.x 线格式；1.x 不协商 |
 
 ## 发布前检查
@@ -37,7 +38,7 @@ cargo doc --no-deps
 - standalone 仓库只保留当前需要的 tag；历史 0.x tag 不迁入。
 - 产品通过 Git tag 依赖：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.2.0" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.3.0" }
   ```
 - 发布后由宿主刷新 `Cargo.lock`。
 

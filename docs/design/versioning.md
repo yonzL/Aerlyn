@@ -6,11 +6,13 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 
 | 项目 | 值 |
 |---|---|
-| crate 版本 | `2.2.0` |
+| crate 版本 | `2.3.0` |
 | wire `proto_version` | `400` |
 | ALPN | `aerlyn/4` / `aerlyn/4-tcp` |
 | 冻结基线 | `v1.0.0` |
-| 当前协议标签 | 未打 tag（`v2.2.0` 待发布） |
+| 当前协议标签 | 未打 tag（`v2.3.0` 待发布） |
+
+2.3.0 媒体策略与多 viewer：预算分配算术（保底 + 权重注水 + 让出余量）、预览默认 320 px 与 200 ms 稳定窗口、`RequestReference` 参考帧作废区间（能力位 57，不支持回 `Error{2}`）、丢包预测（可判时不等 20 ms）、内容自适应控制器（`reason=CONTENT`，网络优先）、`VideoAdjusted.applied_kbps`/`accepted` 码率确认。**本版不动线格式**，只加一条 control 消息与两个可选字段；wire 仍 `400`。
 
 2.2.0 输入/显示/剪贴板：输入事件 kind 8–11（IME preedit/commit/cancel、笔）+ 合并规则；`KeyboardLayout`、`DisplayMode` / `DisplayModeResult`（`display_key` 不匹配即拒绝）；`ClipOffer.origin` 回环抑制与会话级 64 MiB 聚合预算；`FileMkdir`/`FileDelete`/`FileRename`/`SendCad` 的可选 `op_id` 幂等（新增错误码 `36 OutcomeUnknown`）；文件浏览路径下限校验。能力位 53–56。wire 仍 `400`。
 
@@ -35,7 +37,7 @@ Aerlyn Wire 有两个独立版本概念：**库版本**（Cargo package）与 **
 ## 库版本与 wire 版本的关系
 
 ```text
-库版本 2.2.0  ──  package / API / 文档
+库版本 2.3.0  ──  package / API / 文档
 wire 400      ──  线格式 / 消息 ID / 字段
 ```
 
@@ -46,7 +48,7 @@ wire 400      ──  线格式 / 消息 ID / 字段
 - standalone 仓库：`git@github.com:yonzL/Aerlyn.git`。
 - 产品通过 Git tag 依赖，不通过本地路径：
   ```toml
-  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.2.0" }
+  aerlyn-wire = { git = "ssh://git@github.com/yonzL/Aerlyn.git", tag = "v2.3.0" }
   ```
 - 发布新 tag 后，宿主更新依赖并刷新 `Cargo.lock`。
 - `v1.0.0` 是冻结基线，不重写历史；`2.0.0` 是当前协议版本（tag 待发布）。

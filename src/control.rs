@@ -1378,3 +1378,51 @@ mod tests {
         );
     }
 }
+
+/// 参考帧作废区间（C→H，2.3.0，需 `FEATURE_REF_INVALIDATION`）。
+///
+/// `first_frame_id..=last_frame_id` 内的帧不再可作为后续帧的参考：主机应丢弃
+/// 这些仍在等片的帧（**释放 pending 名额**），并按需补发 IDR。
+/// `RequestKeyframe` 仍是兜底路径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
+pub struct RequestReference {
+    pub display: u8,
+    pub first_frame_id: u32,
+    pub last_frame_id: u32,
+}
+
+/// 每个 display 保留的作废区间条数上限。
+pub const MAX_REF_INVALIDATION_RANGES: usize = 32;
+
+impl RequestReference {
+    pub fn new(display: u8, first_frame_id: u32, last_frame_id: u32) -> Self {
+        Self {
+            display,
+            first_frame_id,
+            last_frame_id,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.first_frame_id > self.last_frame_id {
+            return Err("RequestReference.first_frame_id must not exceed last_frame_id");
+        }
+        Ok(())
+    }
+
+    /// 区间覆盖的帧数（含两端）。
+    pub fn len(&self) -> u32 {
+        self.last_frame_id
+            .saturating_sub(self.first_frame_id)
+            .saturating_add(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    pub fn contains(&self, frame_id: u32) -> bool {
+        frame_id >= self.first_frame_id && frame_id <= self.last_frame_id
+    }
+}

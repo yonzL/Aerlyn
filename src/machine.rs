@@ -123,6 +123,12 @@ pub struct SessionMachine {
     pub clip_budget: ClipBudget,
     /// 侧效幂等表（2.2.0）。
     pub idempotency: IdempotencyTable,
+    /// 对端 `Hello.caps`（主机在握手后登记，2.3.0）。
+    pub peer_caps: u64,
+    /// 本端声明的能力位（2.3.0）。
+    pub local_caps: u64,
+    /// 收到的参考帧作废区间，按 display 保留最近 32 条（2.3.0）。
+    pub reference_invalidations: BTreeMap<u8, VecDeque<(u32, u32)>>,
     /// 主机侧要求 ChannelHello 携带的会话 token；`None` 表示不校验。
     pub channel_token: Option<Vec<u8>>,
     /// Wall-clock issue time for `channel_token`.
@@ -168,6 +174,9 @@ impl SessionMachine {
             pending_display_mode: None,
             clip_budget: ClipBudget::default(),
             idempotency: IdempotencyTable::default(),
+            peer_caps: 0,
+            local_caps: 0,
+            reference_invalidations: BTreeMap::new(),
             channel_token: None,
             channel_token_issued_ms: 0,
             channel_token_used: BTreeSet::new(),
@@ -438,7 +447,13 @@ impl SessionMachine {
             ControlMessage::VideoAdjusted(v) => {
                 self.require_streaming(name)?;
                 if let Some(video) = self.video.as_mut() {
-                    video.max_fps = v.max_fps;
+                    // 未 `accepted` 的变更不推进本地策略状态，只记录实测值。
+                    if v.accepted {
+                        video.max_fps = v.max_fps;
+                        if v.applied_kbps > 0 {
+                            video.max_kbps = v.applied_kbps;
+                        }
+                    }
                     video.actual_fps = v.actual_fps;
                 }
             }
@@ -703,6 +718,25 @@ impl SessionMachine {
                 self.display_mode_results
                     .insert(result.display_key, *result);
             }
+            ControlMessage::RequestReference(request) => {
+                self.require_streaming(name)?;
+                request.validate().map_err(MachineError::Protocol)?;
+                if self.side == Side::Host
+                    && !self.supports_local(crate::caps::FEATURE_REF_INVALIDATION)
+                {
+                    // 不支持就必须显式拒绝，不得用 50 CodecUnsupported 糊弄。
+                    replies.push(ControlMessage::Error(
+                        crate::control::ErrorReply::from_info(
+                            0,
+                            &crate::error::ErrorInfo::new(
+                                crate::error::ErrorCode::UnsupportedCapability,
+                            ),
+                        ),
+                    ));
+                    return Ok(replies);
+                }
+                self.note_reference_invalidation(*request);
+            }
             ControlMessage::PrivacyState(state) => {
                 self.privacy.apply(state.clone());
             }
@@ -908,9 +942,8 @@ pub fn direction_allowed(name: &str, side: Side) -> bool {
             matches!(side, Client)
         }
         "Bye" | "Error" | "Ok" | "Ping" | "Pong" | "PlanePriorities" => true,
-        "VideoConfig" | "VideoStop" | "RequestKeyframe" | "InputConfig" | "DecodeError" => {
-            matches!(side, Host)
-        }
+        "VideoConfig" | "VideoStop" | "RequestKeyframe" | "RequestReference" | "InputConfig"
+        | "DecodeError" => matches!(side, Host),
         "VideoReady" | "CodecConfig" | "VideoAdjusted" | "DisplayList" | "DisplayChanged"
         | "InputState" | "InputStatus" | "HostStats" | "Saved" | "SessionInfo" | "SessionEnded"
         | "ControlOwner" | "PrivacyState" | "PermissionChanged" | "DisplayModeResult" => {
@@ -967,6 +1000,52 @@ impl SessionMachine {
     /// 客户端记下自己刚发出的显示模式请求，用于校验回执的 `display_key`。
     pub fn note_display_mode_request(&mut self, mode: crate::control::DisplayMode) {
         self.pending_display_mode = Some(mode);
+    }
+}
+
+impl SessionMachine {
+    /// 主机在握手后登记对端能力位，用于「不支持即拒绝」的能力门禁（2.3.0）。
+    pub fn set_peer_caps(&mut self, caps: u64) {
+        self.peer_caps = caps;
+    }
+
+    /// 对端是否声明了某个能力位。
+    pub fn peer_supports(&self, bit: u64) -> bool {
+        self.peer_caps & bit == bit
+    }
+}
+
+impl SessionMachine {
+    /// 主机登记本端能力位；收到本端未声明的能力请求时据此回 `Error{2}`。
+    pub fn set_local_caps(&mut self, caps: u64) {
+        self.local_caps = caps;
+    }
+
+    pub fn supports_local(&self, bit: u64) -> bool {
+        self.local_caps & bit == bit
+    }
+
+    /// 收下一条参考帧作废区间（同一 display 最多保留 32 条）。
+    pub fn note_reference_invalidation(&mut self, request: crate::control::RequestReference) {
+        let ranges = self
+            .reference_invalidations
+            .entry(request.display)
+            .or_default();
+        if ranges.len() >= crate::control::MAX_REF_INVALIDATION_RANGES {
+            ranges.pop_front();
+        }
+        ranges.push_back((request.first_frame_id, request.last_frame_id));
+    }
+
+    /// 某帧是否已被作废区间命中（主机据此丢弃未完成帧）。
+    pub fn reference_invalidated(&self, display: u8, frame_id: u32) -> bool {
+        self.reference_invalidations
+            .get(&display)
+            .is_some_and(|ranges| {
+                ranges
+                    .iter()
+                    .any(|(first, last)| frame_id >= *first && frame_id <= *last)
+            })
     }
 }
 
@@ -1064,6 +1143,8 @@ mod tests {
             actual_fps: 44,
             reason: crate::message::AdjustReason::Congestion,
             retry_after_ms: 0,
+            applied_kbps: 4_000,
+            accepted: true,
         }))
         .unwrap();
         assert_eq!(c.video.as_ref().unwrap().max_fps, 45);

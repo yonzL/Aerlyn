@@ -15,8 +15,8 @@ use crate::control::{
     FileAccept, FileCancel, FileDelete, FileDone, FileErrorInfo, FileGet, FileList, FileListing,
     FileMeta, FileMkdir, FileOffer, FileRename, HostStats, InputConfig, InputState, InputStatus,
     KeyboardLayout, OkReply, PermissionChanged, Ping, PlanePriorities, Pong, PreviewSubscription,
-    PrivacyState, Rejected, RequestKeyframe, Resume, ResumeResult, ResumeTicket, Saved, Screenshot,
-    SendCad, SessionEnded, SessionInfo, ShareRequest, VideoStop,
+    PrivacyState, Rejected, RequestKeyframe, RequestReference, Resume, ResumeResult, ResumeTicket,
+    Saved, Screenshot, SendCad, SessionEnded, SessionInfo, ShareRequest, VideoStop,
 };
 use crate::data::InputError;
 use crate::ext::Extension;
@@ -222,11 +222,12 @@ impl CodecConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AdjustReason {
     #[default]
     Capability,
+    Content,
     Congestion,
     EncoderInit,
     DecoderError,
@@ -243,6 +244,16 @@ pub struct VideoAdjusted {
     pub reason: AdjustReason,
     #[serde(default)]
     pub retry_after_ms: u32,
+    /// 主机实际生效的码率（2.3.0，`0` 表示未声明）。
+    #[serde(default)]
+    pub applied_kbps: u32,
+    /// 客户端是否接受本次调整；未声明按「已接受」处理以兼容 1.x。
+    #[serde(default = "default_accepted")]
+    pub accepted: bool,
+}
+
+fn default_accepted() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -401,6 +412,7 @@ pub enum ControlMessage {
     KeyboardLayout(KeyboardLayout),
     DisplayMode(DisplayMode),
     DisplayModeResult(DisplayModeResult),
+    RequestReference(RequestReference),
     ShareRequest(ShareRequest),
     HostStats(HostStats),
     Ping(Ping),
@@ -432,6 +444,7 @@ control_dispatch! {
     KeyboardLayout => KeyboardLayout,
     DisplayMode => DisplayMode,
     DisplayModeResult => DisplayModeResult,
+    RequestReference => RequestReference,
     PrivacyState => PrivacyState,
     PreviewSubscription => PreviewSubscription,
     DecodeError => DecodeError,
@@ -658,6 +671,8 @@ mod tests {
                 actual_fps: 37,
                 reason: AdjustReason::Congestion,
                 retry_after_ms: 500,
+                applied_kbps: 0,
+                accepted: true,
             }),
             ControlMessage::DecodeError(DecodeError {
                 display: 0,
@@ -912,6 +927,8 @@ mod tests {
             actual_fps: 0,
             reason: AdjustReason::EncoderInit,
             retry_after_ms: 0,
+            applied_kbps: 0,
+            accepted: true,
         });
         assert!(m.to_json().unwrap().contains("\"ENCODER_INIT\""));
     }

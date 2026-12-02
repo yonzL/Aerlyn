@@ -14,6 +14,7 @@ pub const ALPN: &str = "aerlyn/4";
 /// TCP downgrade ALPN.
 pub const ALPN_TCP: &str = "aerlyn/4-tcp";
 
+pub mod adaptive;
 pub mod audio;
 pub mod capabilities;
 pub mod caps;
@@ -47,7 +48,12 @@ pub mod timing;
 pub mod transfer;
 pub mod transport;
 pub mod video_datagram;
+pub mod viewer;
 
+pub use adaptive::{
+    arbitrate as arbitrate_video_advice, ContentAdvice, ContentController, ContentPolicy,
+    ContentSample,
+};
 pub use audio::{
     AudioPacket, AudioRed, JitterBuffer, JitterStats, AUDIO_FRAME_MS, AUDIO_RATE,
     DEFAULT_TARGET_MS, MAX_RED_PACKETS, MAX_RED_PAYLOAD, MAX_TARGET_MS, MIN_TARGET_MS,
@@ -57,8 +63,8 @@ pub use caps::{
     bit_for, from_bits as video_caps_from_bits, FeatureCaps, VideoCaps, FEATURE_BANDWIDTH,
     FEATURE_CLIP_ORIGIN, FEATURE_DISPLAY_MODES, FEATURE_FILE_BROWSER, FEATURE_FILE_CLIPBOARD,
     FEATURE_FPS15, FEATURE_IME_INPUT, FEATURE_KEYBOARD_LAYOUT, FEATURE_PEN_INPUT, FEATURE_PREVIEW,
-    FEATURE_PRIVACY, FEATURE_RESOLUTION_PREF, FEATURE_SEMANTIC_CURSOR, FEATURE_TEXT_INPUT,
-    VIDEO_AV1, VIDEO_H264, VIDEO_H265, VIDEO_RAW, VIDEO_VP8, VIDEO_VP9,
+    FEATURE_PRIVACY, FEATURE_REF_INVALIDATION, FEATURE_RESOLUTION_PREF, FEATURE_SEMANTIC_CURSOR,
+    FEATURE_TEXT_INPUT, VIDEO_AV1, VIDEO_H264, VIDEO_H265, VIDEO_RAW, VIDEO_VP8, VIDEO_VP9,
 };
 pub use channel::{
     Frame, CH_AUDIO, CH_CLIPBOARD, CH_CONTROL, CH_CURSOR, CH_FEEDBACK, CH_FILE, CH_INPUT, CH_VIDEO,
@@ -136,4 +142,9 @@ pub use video_datagram::{
     VideoDatagram, VideoDatagramError, VideoDatagramFrame, VideoDatagramHeader,
     VideoDatagramReassembler, MAX_PENDING_DATAGRAM_FRAMES, MAX_VIDEO_FRAGMENTS,
     VIDEO_DATAGRAM_HEADER, VIDEO_DATAGRAM_KEY, VIDEO_DATAGRAM_MTU, VIDEO_DATAGRAM_PAYLOAD,
+};
+pub use viewer::{
+    allocate as allocate_viewer_budget, preview_size, BudgetAllocation, BudgetPolicy,
+    PreviewSizeStabilizer, ViewerDemand, ViewerShare, MAX_VISIBLE_VIEWERS,
+    PREVIEW_DEFAULT_MAX_EDGE, PREVIEW_STABLE_MS,
 };

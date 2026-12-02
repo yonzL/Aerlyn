@@ -87,6 +87,8 @@ pub const FEATURE_PEN_INPUT: u64 = 1 << 54;
 pub const FEATURE_KEYBOARD_LAYOUT: u64 = 1 << 55;
 /// `ClipOffer.origin` loop suppression (2.2.0).
 pub const FEATURE_CLIP_ORIGIN: u64 = 1 << 56;
+/// `RequestReference` reference invalidation ranges (2.3.0).
+pub const FEATURE_REF_INVALIDATION: u64 = 1 << 57;
 
 /// 视频能力位登记表：`(名称, 位)`。
 pub const VIDEO_BITS: &[(&str, u64)] = &[
@@ -114,6 +116,7 @@ pub const FEATURE_BITS: &[(&str, u64)] = &[
     ("FEATURE_PEN_INPUT", FEATURE_PEN_INPUT),
     ("FEATURE_KEYBOARD_LAYOUT", FEATURE_KEYBOARD_LAYOUT),
     ("FEATURE_CLIP_ORIGIN", FEATURE_CLIP_ORIGIN),
+    ("FEATURE_REF_INVALIDATION", FEATURE_REF_INVALIDATION),
 ];
 
 /// 固定长度登记表：`(名称, 字节数)`。
